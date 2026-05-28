@@ -283,6 +283,141 @@ def make_self(elf_path: Path) -> Path | None:
     run([make_fself, elf_path, out_self])
     return out_self
 
+SCETOOL_DIR = PROJECT_ROOT / 'scetool'
+SCETOOL_EXE = SCETOOL_DIR / 'scetool.exe'
+
+RESIGNER_DIR = PROJECT_ROOT / 'selfresigner'
+RESIGNER_EXE = RESIGNER_DIR / 'resigner.exe'
+
+def make_decr_dex_self(elf_path: Path) -> Path | None:
+    import time
+    if not RESIGNER_EXE.exists():
+        warn(f'TA resigner not found at {RESIGNER_EXE}')
+        return None
+
+    out_self    = elf_path.with_suffix('.self')
+    staged_elf  = RESIGNER_DIR / 'EBOOT.ELF'
+    staged_self = RESIGNER_DIR / 'EBOOT.BIN'
+
+    staged_self.unlink(missing_ok=True)
+    staged_elf.unlink(missing_ok=True)
+    shutil.copyfile(elf_path, staged_elf)
+
+    info(f'SELF (DECR debug, DEX-OFW NON-DRM via TA): {out_self.name}')
+
+    # so fkn hacky
+    popen_kwargs = {
+        'cwd':    str(RESIGNER_DIR),
+        'stdin':  subprocess.PIPE,
+        'stdout': subprocess.DEVNULL,
+        'stderr': subprocess.DEVNULL,
+    }
+    if sys.platform == 'win32':
+        popen_kwargs['creationflags'] = 0x08000000
+
+    proc = subprocess.Popen([str(RESIGNER_EXE)], **popen_kwargs)
+    try:
+        proc.stdin.write(b'11\n')
+        proc.stdin.flush()
+    except OSError:
+        pass
+
+    deadline = time.monotonic() + 30.0
+    last_size = -1
+    stable_since = 0.0
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        if not staged_self.exists():
+            continue
+        sz = staged_self.stat().st_size
+        if sz == 0:
+            continue
+        now = time.monotonic()
+        if sz != last_size:
+            last_size = sz
+            stable_since = now
+        elif now - stable_since >= 0.5:
+            break
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    proc.terminate()
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+    if not staged_self.exists() or staged_self.stat().st_size == 0:
+        warn('nope')
+        staged_elf.unlink(missing_ok=True)
+        return None
+
+    shutil.copyfile(staged_self, out_self)
+    staged_elf.unlink(missing_ok=True)
+    staged_self.unlink(missing_ok=True)
+    info(f'SELF written: {out_self}')
+    return out_self
+
+
+def make_decr_debug_self(elf_path: Path) -> Path | None:
+    if not SCETOOL_EXE.exists():
+        warn(f'scetool not found at {SCETOOL_EXE}; cannot produce DECR debug self')
+        return None
+
+    style      = os.environ.get('CELLMARK_DECR_STYLE', 'APP').upper()
+    if style == 'NPDRM':
+        fw_default = '0004004600000000'
+        rev_default = '1C'
+    else:
+        fw_default = '0004008400000000'
+        rev_default = '1D'
+    fw_version = os.environ.get('CELLMARK_DECR_FW', fw_default)
+    key_rev    = os.environ.get('CELLMARK_DECR_KEYREV', rev_default)
+
+    out_self = elf_path.with_suffix('.self')
+    info(f'SELF (DECR debug, {style}-signed, fw={fw_version[:8]}.{fw_version[8:12]}, rev={key_rev}): {out_self.name}')
+
+    rel_elf  = os.path.relpath(elf_path, SCETOOL_DIR)
+    rel_self = os.path.relpath(out_self, SCETOOL_DIR)
+
+    common: list[str | os.PathLike] = [
+        SCETOOL_EXE,
+        '--sce-type',       'SELF',
+        '--compress-data',  'FALSE',
+        '--skip-sections',  'FALSE',
+        '--key-revision',   key_rev,
+        '--self-vendor-id', '01000002',
+        '--self-fw-version', fw_version,
+        '--self-app-version', '0001000000000000',
+        '--self-add-shdrs', 'TRUE',
+    ]
+    if style == 'NPDRM':
+        cmd: list[str | os.PathLike] = common + [
+            '--self-type',      'NPDRM',
+            '--self-auth-id',   '1010000001000003',
+            '--np-license-type', 'FREE',
+            '--np-app-type',    'EXEC',
+            '--np-content-id',  'UP0001-CELLMARKD_00-0000000000000000',
+            '--np-real-fname',  'EBOOT.BIN',
+            '--encrypt',        rel_elf, rel_self,
+        ]
+    else:
+        cmd = common + [
+            '--self-type',      'APP',
+            '--self-auth-id',   '1010000001000003',
+            '--encrypt',        rel_elf, rel_self,
+        ]
+    try:
+        subprocess.run([str(c) for c in cmd], cwd=SCETOOL_DIR, check=True)
+    except subprocess.CalledProcessError as e:
+        warn(f'scetool failed (exit {e.returncode}); falling back to fself')
+        return None
+    if not out_self.exists():
+        warn('scetool ran but no self produced; falling back to fself')
+        return None
+    return out_self
+
 def cmd_clean() -> None:
     info('cleaning build/')
     if BUILD_DIR.exists():
@@ -301,13 +436,13 @@ def cmd_clean() -> None:
         elf.unlink()
 
 
-def cmd_build(variant: str, only: str | None = None) -> None:
+def cmd_build(variant: str, only: str | None = None, decr_debug: bool = False) -> None:
     sanity_check_toolchain()
     ensure_dir(BUILD_DIR)
     ensure_dir(OBJ_DIR)
     ensure_dir(SPU_ELF_DIR)
 
-    info(f'variant: {variant.upper()}')
+    info(f'variant: {variant.upper()}{" (debug-signed)" if decr_debug else ""}')
     info(f'project root: {PROJECT_ROOT}')
     info(f'CELL SDK:     {CELL_SDK}')
 
@@ -331,7 +466,20 @@ def cmd_build(variant: str, only: str | None = None) -> None:
 
     elf = link_ppu(variant, embedded)
 
-    self_path = make_self(elf)
+    if variant == 'decr' and decr_debug:
+        signer = os.environ.get('CELLMARK_DECR_SIGNER', 'truesigner').lower()
+        self_path = None
+        if signer == 'truesigner':
+            self_path = make_decr_dex_self(elf)
+            if not self_path:
+                warn('truesigner failed... trying scetool')
+        if not self_path:
+            self_path = make_decr_debug_self(elf)
+        if not self_path:
+            warn('all signing paths failed... bailing out')
+            # self_path = make_self(elf)
+    else:
+        self_path = make_self(elf)
 
     info('')
     info('=' * 60)
@@ -342,8 +490,12 @@ def cmd_build(variant: str, only: str | None = None) -> None:
         info(f'  SELF: {self_path}')
         if variant == 'retail':
             info(f'  Retail: transfer {self_path.name} via FTP or USB')
+        elif decr_debug:
+            info(f'  DECR:   load {self_path.name} via Target Manager / ProDG')
+            info(f'          (Sony DEBUG-keyed; Target Manager will accept this)')
         else:
             info(f'  DECR:   load {self_path.name} via Target Manager / ProDG')
+            info(f'          (fself; if Target Manager rejects it, rebuild with: build.py decr debug)')
     elif variant == 'decr':
         info(f'  DECR:   load {elf.name} via Target Manager / ProDG (unsigned)')
 
@@ -351,7 +503,7 @@ def cmd_build(variant: str, only: str | None = None) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description='cellmark build driver')
     parser.add_argument('args', nargs='*',
-                        help='[variant] [clean|<bench>|ppu]')
+                        help='[variant] [debug] [clean|<bench>|ppu]')
     ns = parser.parse_args()
 
     args = list(ns.args)
@@ -360,6 +512,13 @@ def main() -> int:
         variant = args.pop(0).lower()
     variant = os.environ.get('CELLMARK_BUILD', variant).lower()
 
+    decr_debug = False
+    if args and args[0].lower() == 'debug':
+        if variant != 'decr':
+            fail("'debug' build flag only applies to the decr variant")
+        decr_debug = True
+        args.pop(0)
+
     if args and args[0] == 'clean':
         cmd_clean()
         return 0
@@ -367,7 +526,7 @@ def main() -> int:
     only = args[0] if args else None
 
     try:
-        cmd_build(variant, only)
+        cmd_build(variant, only, decr_debug=decr_debug)
     except BuildError as e:
         fail(str(e))
     return 0
