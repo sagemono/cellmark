@@ -28,4 +28,10 @@ void gcm_blit_main_to_screen(uint32_t src_io_offset, uint32_t src_pitch, uint32_
 
 void gcm_blit_main_to_screen_scaled(uint32_t src_io_offset, uint32_t src_pitch, uint32_t src_w, uint32_t src_h);
 
+void gcm_copy_prev_frame_to_current(void);
+
+void *gcm_local_heap_alloc(uint32_t size, uint32_t align);
+
+uint32_t gcm_scanout_depth_offset(void);
+
 #endif /* GCM_H */

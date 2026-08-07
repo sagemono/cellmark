@@ -33,6 +33,27 @@ int main(uint64_t arg_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
     successful  = 0u;
     spin_giveup_count = 0u;
 
+    if (ls_params.mode == ATOMIC_MODE_FFA) {
+
+        uint32_t retries = 0u;
+        while (successful < target) {
+            uint32_t val, status;
+            mfc_getllar(atomic_buf, ea_atomic, 0, 0);
+            (void)mfc_read_atomic_status();
+            val = *(volatile uint32_t *)atomic_buf;
+            *(volatile uint32_t *)atomic_buf = val + 1u;
+            mfc_putllc(atomic_buf, ea_atomic, 0, 0);
+            status = mfc_read_atomic_status();
+            if (status & MFC_PUTLLC_STATUS) { retries++; continue; }
+            successful++;
+        }
+        ls_params.iterations = successful;
+        ls_params.retries    = retries;
+        mfc_put(&ls_params, arg_ea, sizeof(atomic_params_t), TAG_PARAMS, 0, 0);
+        dma_wait_tag(TAG_PARAMS);
+        return 0;
+    }
+
     while (successful < target) {
         uint32_t val;
         uint32_t status;
@@ -61,8 +82,7 @@ int main(uint64_t arg_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
         mfc_putllc(atomic_buf, ea_atomic, 0, 0);
         status = mfc_read_atomic_status();
         if (status & MFC_PUTLLC_STATUS) {
-            // reservation lost, extremely rare under strict alternation
-            // tho, just retry
+            // reservation lost, extremely rare under strict alternation tho, just retry
             continue;
         }
         successful++;

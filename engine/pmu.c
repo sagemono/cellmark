@@ -67,6 +67,8 @@ void pmu_log_dump_summary(const char *bench_name, const pmu_profile_t *profile, 
     if (!s || !s->ok || !profile) return;
     printf("[PMU] %-12s n=%d ~%llums", bench_name, s->sample_count, (unsigned long long)(s->med_window_us / 1000));
     for (i = 0; i < profile->count && i < PMU_MAX_EVENTS; i++) {
+        if (i == 2)
+            printf("\n[PMU] %-12s +", bench_name);
         printf(" %s=%u(min=%u p50=%u)", profile->events[i].label, s->mx[i], s->mn[i], s->med[i]);
     }
     printf("\n");

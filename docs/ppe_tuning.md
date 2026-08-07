@@ -70,6 +70,11 @@ What the disassembler showed, kernel by kernel.
 
 This gets 12.2. Half. **The kernel is operating as designed; the platform is the ceiling.** See §5.
 
+> **v2.2 correction:** that conclusion was wrong, and this disassembly is why it
+> was believable - the loop *is* clean, so the limit had to be elsewhere. What
+> the disasm doesn't show is that 6 chains cannot cover `vmaddfp`'s 12-cycle
+> latency. Clean code, wrong shape. See [§8](#8-the-lv2-smt-ceiling---retracted).
+
 ### 4.2 L1/L2 BW loop bleeds half its instructions to address arithmetic
 
 ```
@@ -212,31 +217,207 @@ This did not visibly move any number on its own, but it's defensible best practi
 
 ## 6. Headline numbers
 
-| Metric        | Before        | After        | Predicted floor                | Verdict |
-|---------------|---------------|--------------|--------------------------------|---------|
-| VMX FMA       | 12.2 GFLOPS   | 12.2         | 12.8 (LV2 SMT ceiling, ~50%)   | At ceiling. No further gain available from userland |
-| L1 read BW    | 9.12 GB/s     | **10.3**     | 12.8 (SMT-halved 1-issue)      | 80% of strict 1-issue ceiling; the rest is loop overhead and SMT noise |
-| L2 read BW    | 2.75 GB/s     | **8.4**      | 6–12                            | **3.05x**, within prediction; `dcbt` covers the L2 miss path |
-| L1 latency    | 3.9 ns / 12.5 cyc | **2.0 ns / 6.4 cyc** | 1.25 ns / 4 cyc (PPE L1 hit)| Matches PPE load-to-use floor (4–6 cycles per the manual) |
-| L2 latency    | 16.1 ns / 51 cyc | **11.3 ns / 36 cyc** | 11.25 ns / 36 cyc (PPE L2 hit) | **Exactly the PPE-published L2 hit latency** |
+All v2.2 figures below are from one uncontaminated run (wave-8), after the
+SMT-worker fix in §8.3 - earlier runs mixed clean and contaminated numbers.
 
-Five kernels, three at-spec, one at the documented platform ceiling, one at 80% of theoretical with the remaining gap explained by SMT noise.
+| Metric        | v2.0 start    | v2.1         | v2.2 (measured DECR) | Verdict |
+|---------------|---------------|--------------|----------------------|---------|
+| VMX FMA       | 12.2 GFLOPS   | 12.2         | **23.5** (92% of peak) | 6 -> 20 chains; §8 ceiling retracted |
+| FP scalar FMA | 4.69          | 4.94         | **5.40** (84%)       | 8 -> 12 chains (`fmadd` = 10 cyc) |
+| FXU add       | 3.00          | 3.00         | 3.03 (95%)           | Already saturated at 2-cyc latency |
+| L1 read BW    | 9.12 GB/s     | 11.8         | **18.01**            | Hand-paired asm + 16 accumulators (was 4) |
+| L2 read BW    | 2.75 GB/s     | 10.1         | **14.06**            | Same, plus `dcbt` 1.5 KB ahead |
+| L1 latency    | 3.9 ns / 12.5 cyc | 1.77 ns   | **1.75 ns / 5.6 cyc** | At the 5-cyc dependent-load floor |
+| L2 latency    | 16.1 ns / 51 cyc | 11.0 ns    | **10.96 ns / 35 cyc** | At the published L2 hit latency |
+| SMT scaling   | 1.30x (claimed) | 1.30x      | **1.18x**            | Prior figure inflated by under-chaining |
+
+ Every kernel is now within 6–23% of its documented issue-rate ceiling, and the two that were previously declared "at the platform limit" moved once the limit was modelled from the manual's real latencies instead of assumed ones.
+
+### The prefetch-distance trap
+
+The first cut of the hand-written L2 loop *regressed* bandwidth to 8.18 GB/s - worse than the C version it replaced. The asm consumes 512 B per iteration across four bases, and its `dcbt`s fired at the bases *after* they had already stepped, giving barely one iteration (~72 cycles) of lead against a ~36-cycle L2 hit plus queueing. Moving the prefetch to +1024 B (three iterations out) took it to 12.11. Faster loops need proportionally *longer* prefetch distance - speeding up the consumer shortens the time the prefetch has to land.
 
 ---
 
 ## 7. What was considered and didn't ship
 
-- **Software-pipelined L1 BW loop.** The current `8 lvx; 8 vaddfp` pattern can't dual-issue because the `vaddfp`s depend on loads with 7-cycle latency. Restructuring as `lvx_N+1; vaddfp_N; lvx_N+1; vaddfp_N; ...` (loads of next iter interleaved with adds of current) would let LSU and VMX FXU dual-issue, raising the strict-1-issue ceiling from 25.6 GB/s to ~50 GB/s and the SMT-halved expectation from 12.8 to 25 GB/s. Implementation requires hand-written inline assembly (GCC won't software-pipeline at this level) and the realistic gain is ~15–20% on a single kernel. Not shipped. This writeup is more valuable than the number.
+- **Software-pipelined L1 BW loop.** Each `vaddfp` consumes a load issued a full group earlier, so the loop body carries no load-to-use stall. Measured L1 10.3 -> **13.5 GB/s** (+14%) and, with the prefetch distance widened to 8 lines for the faster loop, L2 8.4 -> **11.9 GB/s** (+18%). gcc's schedule still bursts loads and adds rather than alternating 1:1 and re-forms addresses once per group, so the hand-asm perfect alternation (SMT-halved ceiling ~25 GB/s) remains the last unclaimed step.
 - **Allocating buffers from the 1 MB-page pool.** Done for the disk benchmark; not done here. The PPE benchmark buffers all fit in cache (28 KB / 400 KB / 28 KB / 256 KB) so TLB pressure isn't the bottleneck.
 - **Disabling `cellSysutilCheckCallback` during timed windows.** Considered but the callback is necessary for the exit handler to fire. The kernel only runs for ~100ms anyway.
 
 ---
 
-## 8. The LV2 SMT ceiling, restated
+## 8. The "LV2 SMT ceiling" - RETRACTED
 
-The single most important finding from this investigation is publishable on its own:
+The headline finding of this document was wrong. It read:
 
-> **A single problem-state PPU thread cannot exceed roughly 50% of the documented PPE VMX FMA peak on GameOS / LV2.** The PowerPC `or N,N,N` priority hints that the bare-metal mechanism for one SMT thread to yield dispatch slots to the other are gated by the hypervisor's `TSCR[UCP]` bit, which LV2 leaves cleared in problem state. Sony's own SDK ships `__cctpl()`/`__cctpm()`/`__cctph()` intrinsics with the explicit note "*This intrinsic has no effect on Cell OS Lv-2*" (`C_and_Cpp_Language_Extension-Specifications_e.htm`, Tables 112–114). There is no documented LV2 syscall to set hardware priority or pin a userland thread to a specific PPE hardware context. The Cell programming model expects vectorised work to happen on the SPUs.
+> ~~**A single problem-state PPU thread cannot exceed roughly 50% of the documented PPE VMX FMA peak on GameOS / LV2.**~~
+
+The 12.2 GFLOPS wall was **latency starvation in our own kernel**, not hypervisor
+arbitration. Two facts, both from the PPE User's Manual:
+
+1. **`vmaddfp` has 12-cycle latency at 1/cycle throughput** (Table 10-2). The kernel ran **6 independent chains**. Six dependent-chain slots against a 12-cycle pipe fills exactly half the issue opportunities - a hard 50% cap that has nothing to do with the other thread. The 7-cycle VMX latency this document assumed appears nowhere in the manual.
+2. **A thread with nothing to dispatch yields its slot** (§6.6.3.2). Dispatch alternates *by default*, but "the thread that is chosen to dispatch is not gated by dispatch being stalled" - a busy thread beside an idle one gets substantially more than half the slots.
+
+Raising the kernel to **12 chains** (one per cycle of latency), changing nothing else, measured on the DECR-1000A at stock 3.2 GHz:
+
+| | 6 chains | 12 chains |
+|---|---|---|
+| VMX FMA | 12.34 GFLOPS (48%) | **19.66 GFLOPS (77%)** |
+
++59%, straight through a ceiling this document called impossible. The same correction applied to scalar FP (`fmadd` is 10-cycle, kernel had 8 chains -> 12) moved 4.94 -> **5.38 GFLOPS** (77% -> 84% of peak).
+
+What survives from the original §4.4 investigation: the `__cctpl`/`__cctpm`/ `__cctph` intrinsics genuinely are no-ops on LV2, and there genuinely is no syscall to pin a thread to a hardware context. Those facts are still true. The error was concluding *from a number we had mis-modelled* that they were the binding constraint. **The measurement matched the wrong theory closely enough (48% vs "50% SMT split") that it looked like confirmation** - the textbook shape of a coincidence mistaken for a mechanism.
+
+### 8.1 The chain sweep, and where the knee actually is
+
+Rather than argue about the remaining gap, the kernel now compiles four chain depths and times them through one harness. Measured together in a single run:
+
+| Chains | GFLOPS | % of 25.6 peak |
+|--------|--------|----------------|
+| 12 | 20.67 / 20.92 | 81% |
+| 16 | 20.83 / 20.90 | 81% |
+| **20** | **24.07 / 23.24** | **91–94%** |
+| 24 | 24.31 | 95% |
+
+(multiple independent runs where both were measured)
+
+**The knee is between 16 and 20, not at 12.** If the table's 12-cycle latency were the whole story, 12 chains would already saturate and 16 would be pure insurance. Instead 12 and 16 are indistinguishable - to three digits - and 20 jumps ~13%. Past 20 the curve flattens: 24 chains is within run-to-run spread of 20, so the plateau starts around 20. The effective reuse distance the VSU wants is longer than the nominal latency - plausibly issue-queue depth or write-port scheduling that Table 10-2 doesn't model.
+
+20 chains is the shipped kernel (24 buys nothing reliable and costs four more vector registers). All four depths stay compiled in and are reported every run, so the choice is re-checkable on any console rather than a claim to trust.
+
+### 8.2 What the PMU says (DECR, libperf)
+
+The counters settle the mechanism instead of inferring it. VMX FMA, ~13 ms window (≈41.6M cycles), max-of-32 samples:
+
+| Event | Count | % of cycles | Reading |
+|---|---|---|---|
+| `DISPATCH_BLOCKED` | 199K | **0.5%** | SMT dispatch contention is *not* the limiter |
+| `INSTRUCTION_BUFFER_EMPTY` | 287K | 0.7% | not fetch-starved |
+| `ISSUE_STALL_DUE_TO_REG_DEPENDENCY` | 8.1M | **~19%** | latency starvation, at IS2 |
+| `VIQ_STALL_DUE_TO_REG_DEPENDENCY` | ≤2.1M | ≤5% | the VSU queue is not where it binds |
+
+`DISPATCH_BLOCKED` at half a percent is the direct measurement that kills the SMT-ceiling theory: if the hypervisor's thread arbitration were costing us half the machine, that counter would dominate. It doesn't. The stall is register dependency at the issue stage, exactly what more chains fixes - and the sweep above confirms it behaviourally.
+
+### 8.3 A measurement that depended on what you looked at first
+
+Adding the SMT bench to the automated sequence dropped L1 read bandwidth from 13.57 to 11.78 GB/s and L2 from 12.11 to 10.98 - every bench *after* SMT in the run order, and none before it. The cause is not the PMU (the first suspect, and wrong): `run_smt_scaling` spawns a helper PPU thread that is never joined, and its idle loop polls `sys_timer_usleep(50)` forever. At 50 us it keeps taking sibling-thread dispatch slots, costing ~14% on load-bound kernels.
+
+Two things worth keeping from this:
+
+- **The bench suite had an order dependency nobody would have noticed** from a single number. It only surfaced because the same kernels were measured across several runs with different step orders and the deltas didn't reconcile.
+
+- It is a live demonstration of the very effect §8 wrongly blamed for the VMX ceiling. Sibling-thread activity *does* cost real throughput here - roughly 14% from a thread that is doing nothing but sleeping. What it never did was cost 50%.
+
+Fixed by parking the worker (20 ms poll) whenever a non-SMT bench runs.
+
+### 8.4 The L1 bandwidth answer: the same bug, one level down
+
+The load loop was doing 0.287 VMX loads/cycle against a 1/cycle LSU, and §8.4 previously filed that as unexplained. It wasn't a mystery - it was the identical defect this whole writeup is about, hiding in the *other* half of the pair.
+
+`vaddfp` is 12-cycle latency, exactly like `vmaddfp` (Table 10-2). The loop used **four** accumulators, so each one was reused every 4 cycles against a 12-cycle result. That caps issue at 4/12 = 0.333 - and the paired loads can only issue when their partner add does. The measured 0.287 loads/cycle *is* that cap, minus loop overhead.
+
+| Accumulators | L1 read BW | L2 read BW |
+|---|---|---|
+| 4 (original) | 13.58 GB/s | 11.85 GB/s |
+| **16** | **18.01-18.58** | **14.06-14.12** |
+| 20 (data regs cut to 12) | 17.97 | 13.70 |
+
+**16 is the measured optimum, and 20 is worse** - the opposite of the VMX FMA kernel, where 20 beat 16. The difference is that the register file is finite: past 16 accumulators the only way to buy more is to starve the load registers, and that costs more than the extra spacing gains. The rule is not "more chains always win", it is "cover the latency, then stop paying for it somewhere else". Only measurement separates those, which is why both sweeps stay compiled in.
+
+The lesson generalises past this kernel: **a dependency chain in the consumer throttles the producer.** The loads were never the problem; they were waiting for somewhere to land.
+
+### 8.5 Versus Sony's own reference measurements
+
+`CBE-Overview_e.pdf` publishes SCEI's Reference Tool numbers at 3.2 GHz. Reference Tool being the same development kit cellmark is measured on - so this is a direct check against the vendor's own instrument on the same silicon, not against theory:
+
+| Measurement | SCEI Reference Tool | cellmark v2.2 | |
+|---|---|---|---|
+| L1 hit read BW, VMX load (16 B) | 10.1 GB/s | **18.01 GB/s** | **1.78x** |
+| L2 hit read BW, VMX load (16 B) | 5.3 GB/s | **14.0 GB/s** | **2.65x** |
+| L2 hit read latency | 12.6 ns | **10.96 ns** | 13% better |
+| L1 hit read latency | 1.6 ns | 1.79 ns | 12% behind* |
+| Inter-LS DMA get bandwidth | 23.6 GB/s | 23.75 GB/s (hotspot) | matches |
+| DMA put to memory | 22.8 GB/s | 22.08 GB/s (6-SPE aggregate) | matches |
+
+\* Sony's 1.6 ns is 5.1 cycles - the bare dependent-load latency. Ours includes the chase loop's own branch, so the gap is the harness, not the cache.
+
+Two things worth noting. The DMA and inter-LS figures **agree closely**, which is the control that says both instruments measure the same machine. Against that backdrop the cache-bandwidth gaps are real: the difference is chain depth in the measuring kernel, and it is the single largest error multiplier found anywhere in this project.
+
+**How comparable is this, honestly?** Two caveats, one of which cuts in our favour and one against:
+
+- *In favour of the comparison:* "Reference Tool" is SCEI's name for the **DECR-1000A development kit** - the exact machine these cellmark numbers were measured on. Same 6-SPE part, same 3.2 GHz, same XDR. This is not a Cell blade with 8 SPEs, so none of the usual "IBM measured a different chip" caveats apply. Table 1 is also PPU-initiated, and PPE L1/L2 bandwidth and latency do not depend on SPE count at all.
+
+- *Against:* we do not know Sony's **software** environment. If their Reference Tool measurements were taken bare-metal or under a minimal harness rather than under GameOS with LV2, sysutil callbacks and a hypervisor between them and the silicon, then we are beating them while carrying a handicap they did not have - which would make the gap more impressive but also means it is not a controlled comparison. Treat these ratios as "cellmark vs the published vendor figure", not as a clean like-for-like benchmark duel.
+
+Sony's table also contains a genuine surprise: **FXU 8 B loads sustain 23.3 GB/s while VMX 16 B loads reach only 10.1** - scalar loads beat vector loads for L1 streaming on this core, despite moving half the data per instruction. Now tested - see §8.7: confirmed, and it holds at L2 too.
+
+One note on why this comparison is legitimate at all (a fair objection: "you don't know their measuring kernel, maybe it's a compiler difference"): PPE L1/L2 are hardware-managed - nothing about cache use is compiler-assigned - and both cellmark bandwidth kernels are hand-written assembly, so codegen is not a variable on our side. The decisive evidence is *internal to Sony's own table*: their FXU row proves the LSU sustains 0.91 loads/cycle, while their VMX row shows the same port at 0.20 - a 4.5x issue-rate gap between two load flavours through one LSU has no hardware explanation. Their VMX kernel was software-limited, almost certainly by consumer chain depth (our own 4-accumulator loop measured the same signature). The rows where hardware genuinely is the limit (DMA, inter-LS) agree between both instruments to within 1%, which is the control.
+
+### 8.7 The FXU-vs-VMX scalar-load experiment (v2.3)
+
+The bench now runs a scalar twin of the vector read loop in the same batch: identical shape, (`add` slot 0, `ld` slot 1) pairs, 8 accumulators on the 2-cycle FXU add, 8 data registers reused every 8 pairs, 64 x 8 B = 512 B per iteration. Both loops in one batch means whatever perturbs one perturbs both - the comparison is internally controlled even where absolute numbers scatter.
+
+| L1 streaming read | Sony table | cellmark v2.3 |
+|---|---|---|
+| VMX 16 B loads | 10.1 GB/s | 16.0-16.5 |
+| FXU 8 B loads | 23.3 GB/s | **17.3** |
+| L2, VMX | 5.3 | 15.0-15.7 |
+| L2, FXU | (not published) | **16.0-16.3** |
+
+Findings:
+
+- **Sony was right: scalar beats vector**, at L1 and (unpublished by them) at L2 as well. 0.68 loads/cycle scalar vs 0.32 vector - the 8 B instruction moves half the data but issues at over twice the rate, netting more bandwidth.
+
+- **The scalar loop is latency-immune**: 17.3 at L1 vs 16.0-16.3 at L2, a 6% drop, against the vector loop's historical 24% drop. An issue-bound consumer with dcbt cover simply does not see the L2.
+
+- **We do not reach Sony's 0.91 loads/cycle** (they: 23.3, we: 17.3). Their kernel likely streams pure loads with no consumer at all; ours pays for the add pairing. The gap is a harness difference, not silicon.
+
+**A 32% loop-alignment landmine, found by accident.** Adding `.balign 16` before the loop label - following the manual's §6.3.6 advice to put branch targets at the start of a fetch group - dropped the L1 vector loop from ~16 to 12.6 GB/s, reproducibly, at stock and deep PMU rotation alike. Every historically fast build turns out to have had its loop entry at quadword+4 (verified in archived disassembly). The same alignment *helps* the L2 variant (+0.9 GB/s) and is kept there and in the scalar loops. For dual-issue-saturated loops on this core, branch-target alignment is a parameter to sweep, not a rule to follow.
+
+**What clips L2 read BW** (l2rc PMU profile, all signals from L2 group A - see cell_tuning on the one-L2-group libperf rule): during L2 streaming, all-6-RC-machines-busy is 12-19% of cycles, versus ~0% during L1 streaming and ~0.3% under VMX FMA. The RC machines are heavily loaded but not pinned; combined with the LMQ's 8 entries and the CIU's 4 demand-load credits (PPE-UM ch 7), the L2 ceiling looks like a miss-pipeline credit limit rather than RC starvation.
+
+### 8.8 The store path (v2.3)
+
+The suite measured only reads until now. `ppe.store` streams `stvx` (16 B), `std` (8 B) and `dcbz` (128 B line-fill) into the same buffers the read benches use. Stores have no destination register, so there is no chain-depth question - the limits are the LSU's 1 store/cycle and the CIU's 8-entry gathering store queue draining to L2.
+
+| kernel | cellmark | Sony Table 1 |
+|---|---|---|
+| `stvx` -> 28 KB, L1-resident | **10.8-11.0 GB/s** | - |
+| `stvx` -> 400 KB, L2 | 11.4-14.4 (boot scatter) | 18.6 |
+| `stvx` -> dcbf-evicted (L2 miss, RWITM) | **5.0-5.2** | ~5.5 |
+| `std` -> 400 KB | 9.6 | 11.1 |
+| `dcbz` -> 400 KB | 16.1-16.3 | 17.6 |
+
+The full store hierarchy: **miss-everything 5.0 < L1-hit 10.9 < L2-hit-L1-miss 11.4-14.4 < dcbz 16.3**. The dcbf-evicted row measures the L2-*miss* store path - every 16 B store forces a 128 B RWITM read from XDR first - and matches Sony's L2-miss write row, another both-instruments-agree control. (It was designed as the L1-hit-penalty causal test; `dcbf` evicts L2 too, so causality for the L1-hit penalty still rests on the 10.9-vs-13+ correlation. A set-aliasing L1-only eviction would close it.)
+
+Two findings:
+
+- **L1-resident stores are ~25% slower than L1-missing ones** (10.9 vs 14.4). The L1D is write-through: a store that *hits* L1 must update both caches; a store that misses (no write-allocate) skips L1 entirely. Counter-intuitive consequence: **keeping an output buffer cache-warm hurts - stream stores to cold buffers.** This inverts the usual intuition and the read-side behaviour.
+
+- **Sony's store numbers beat ours by 15-20%** - the only rows of their table where they lead, and exactly the rows where their measuring kernel had no chain-depth handicap to carry (stores have no chains). This is strong corroborating evidence that chain starvation was the *entire* story of the read-side gap. Closing our store shortfall (their gathering pacing? flushed-L1 methodology?) is open.
+
+Their table also shows `dcbt`-driven L2->L1 streaming at **69.7 GB/s** - 4x any load loop - confirming the read loops were never bus-limited, only issue-limited.
+
+### 8.9 Remaining open questions
+
+The vector-load issue gap is *narrowed but not closed*: the scalar twin proves the LSU port sustains at least 0.82 loads/cycle (21.0 GB/s measured on a good boot), so the VMX path's ~0.36 is specific to vector loads, not the port. Candidates remain L1 bank/sector behaviour on 16 B accesses and a VMX-load issue restriction not captured in §10.5.1. The 32% alignment sensitivity (§8.7) shows issue slotting is fragile enough that a mundane explanation may yet fall out.
+
+Second item, resolved in part: the suspected co-residence contamination was actually **boot-to-boot scatter**. With byte-identical read kernels, consecutive boots measured L1 vmx 15.97 / 16.48 / 18.55 / 16.57 / 16.01 and L1 fxu 17.35 / 17.34 / 21.0 / 17.13 / 17.20; the store bench's `vmx400k` scatters 11.4-14.4 the same way while its fxu/dcbz/cold rows never move. The pre-v2.3 18.0-18.6 figures were the top of the same distribution, not a different regime. Scalar-beats-vector holds within every boot; cross-boot comparisons of absolute BW need a scatter disclaimer.
+
+The page-size experiment (§8.10) then **eliminated the leading suspect**: `.bss` sits on 64 K pages, and with 64 K pages both the L2 set index (bits 15:7) and the XDR bank select are entirely page-offset-determined - boot-invariant by construction. Physical page placement *cannot* alias L2 sets or DRAM banks differently between boots. What remains: LV2/interrupt background timing beating against the sub-ms measurement windows, or something thermal. Genuinely open.
+
+### 8.10 Page size does not matter (v2.3)
+
+8 MB regions allocated on 64 K and 1 M pages (`sys_memory_allocate`),
+identical Sattolo chase and dcbt-stream on each:
+
+| | 64 K pages | 1 M pages |
+|---|---|---|
+| 8 MB pointer chase | 125.0 ns/hop | 125.1 |
+| 8 MB dcbt stream | 5.42 GB/s | 5.39 |
+
+A clean null: PPE translation cost is invisible under the XDR miss latency at any footprint that fits the TLB (the hardware reload from the hashed page table is fast and fully overlapped). Do not spend effort on large pages for PPE-side data on this platform. Two facts worth keeping anyway: **LV2 gives .bss/static data 64 K pages** (DECR user memory: 407 MB), and the stream row is the first measured **PPU-from-XDR streaming read: ~5.4 GB/s** with dcbt (Sony's DCBT XDR->L1 row: 5.8) - about a quarter of what a single SPE's MFC pulls from the same DRAM, which is the whole Cell thesis in one comparison.
 
 Cellmark's six-SPU SP FMA result lands at ~134 GFLOPS combined, which is more than 12x the PPE-VMX practical ceiling and within 90% of theoretical SPU peak. The chip [WORKS](https://www.youtube.com/watch?v=nVqcxarP9J4), you just have to use it the way the STI folks designed it to be used.
 
@@ -245,8 +426,10 @@ Cellmark's six-SPU SP FMA result lands at ~134 GFLOPS combined, which is more th
 ## 9. The unknown
 
 - **Whether the PPE handbook's `or 31,31,31` (16-cycle dispatch block) escapes the LV2 gate.** The PPE manual notes this is a different mechanism from the priority hints, it forces a deterministic dispatch stall for 16 cycles regardless of priority. This wasn't attempted, but it could be useful for forcing a window where the active thread runs alone, but the SDK doesn't document it as supported either.
-- **Whether running two PPU threads, both doing the FMA workload, would beat 12.2 GFLOPS combined.** Theoretically yes (full pipeline saturation across both HW contexts), but cellmark is (currently™) single-threaded by design and wasn't tested.
-- **Why L1 latency lands at 6.4 cycles instead of the 4-cycle published L1 hit.** The PPE manual notes load-to-use latency varies 4–6 cycles depending on bypass routing; chained dependent loads typically land at the upper end. The number is consistent with the documented range but a per-cycle trace doesn't exist to confirm which bypass path is in use.
+
+- **Whether running two PPU threads, both doing the FMA workload, would beat the 19.6 GFLOPS a single correctly-chained thread now gets.** The SMT bench (§1.3 of cell_tuning) measured 1.30x aggregate for same-unit pairing *when both kernels were under-chained*; that experiment is worth redoing at 12 chains, since the dispatch-sharing story may look different when one thread can already saturate the unit.
+
+- ~~**Why L1 latency lands at 6.4 cycles instead of the 4-cycle published L1 hit.**~~ Answered by the PPE Users Manual instruction table (10-1): a load feeding a *dependent load* has **5-cycle latency** - the 2-cycle figure only applies to non-load consumers. A pointer chase is by definition the dependent-load case, so its documented floor is 5.0 cycles (1.56 ns at 3.2 GHz); cellmark measures 5.6 (1.76 ns), the remainder being loop and SMT background noise. The "4-cycle L1 hit" was never the right reference for a chase.
 
 ---
 

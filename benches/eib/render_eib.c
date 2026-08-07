@@ -32,7 +32,8 @@ void render_eib_stats(double elapsed)
         "N x N matrix (30 ordered SPE pairs)",
         "Atomic cache ping-pong (2 SPE getllar/putllc)",
         "Mailbox ping-pong (PPE <-> SPE)",
-        "SPE branch hint (hbrr) effectiveness"
+        "SPE branch hint (hbrr) effectiveness",
+        "Saturate (matching sweep + GET+PUT)"
     };
 
     hours  = (int)elapsed / 3600;
@@ -79,6 +80,14 @@ void render_eib_stats(double elapsed)
         cellDbgFontConsolePrintf(dbg_console, "%s\n\n", buf);
     } else {
         cellDbgFontConsolePrintf(dbg_console, "Hotspot (5 -> SPE 0): ---\n\n");
+    }
+    {
+        const eib_sat_summary_t *sat = eib_get_sat_summary();
+        if (sat->runs[0] > 0) {
+            float best = sat->mbps[sat->best_idx] / 1000.0f;
+            snprintf(buf, sizeof(buf), "Saturate: best cfg %d  %6.2f GB/s (base %.2f)  getput %.2f  %s", sat->best_idx, best, sat->mbps[0] / 1000.0f, sat->getput_mbps / 1000.0f, sat->active_idx < 0 ? "[getput]" : "[sweep]");
+            cellDbgFontConsolePrintf(dbg_console, "%s\n\n", buf);
+        }
     }
     {
         const eib_sweep_summary_t *sw = eib_get_sweep_summary();

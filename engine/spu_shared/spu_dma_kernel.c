@@ -98,3 +98,51 @@ uint64_t spu_dma_put_kernel(uint64_t ea_base, uint32_t window_size, uint32_t ite
 
     return (uint64_t)iterations * (uint64_t)csize;
 }
+
+uint32_t spu_dma_ring_ls_offset(void)
+{
+    return (uint32_t)(uintptr_t)dma_ls_ring;
+}
+
+uint64_t spu_dma_getput_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t queue_depth, uint32_t chunk_size)
+{
+    uint32_t window_mask = window_size - 1u;
+    uint32_t depth = clamp_depth(queue_depth);
+    uint32_t csize = clamp_chunk(chunk_size);
+    uint32_t half  = depth >> 1;
+    uint32_t goff  = 0u;
+    uint32_t poff  = window_size >> 1;
+    uint32_t slot, i, pairs;
+
+    if (half == 0u) half = 1u;
+    pairs = iterations >> 1;
+    if (pairs < half) return 0;
+
+    for (slot = 0u; slot < half; slot++) {
+        mfc_get(dma_ls_ring[slot],        ea_base + goff, csize, TAG_BASE + slot, 0, 0);
+        goff = (goff + csize) & window_mask;
+        mfc_put(dma_ls_ring[half + slot], ea_base + poff, csize, TAG_BASE + half + slot, 0, 0);
+        poff = (poff + csize) & window_mask;
+    }
+
+    slot = 0u;
+    for (i = half; i < pairs; i++) {
+        mfc_write_tag_mask(1u << (TAG_BASE + slot));
+        (void)mfc_read_tag_status_all();
+        mfc_get(dma_ls_ring[slot], ea_base + goff, csize, TAG_BASE + slot, 0, 0);
+        goff = (goff + csize) & window_mask;
+
+        mfc_write_tag_mask(1u << (TAG_BASE + half + slot));
+        (void)mfc_read_tag_status_all();
+        mfc_put(dma_ls_ring[half + slot], ea_base + poff, csize, TAG_BASE + half + slot, 0, 0);
+        poff = (poff + csize) & window_mask;
+
+        slot = (slot + 1u);
+        if (slot == half) slot = 0u;
+    }
+
+    mfc_write_tag_mask(drain_mask_for(depth));
+    (void)mfc_read_tag_status_all();
+
+    return (uint64_t)pairs * 2u * (uint64_t)csize;
+}

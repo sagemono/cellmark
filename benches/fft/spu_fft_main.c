@@ -26,6 +26,9 @@ static inline void dma_wait(uint32_t tag)
 
 static inline float scalar_abs(float x) { return (x < 0.0f) ? -x : x; }
 
+extern float fft_ref_re(int k);
+extern float fft_ref_im(int k);
+
 static void load_impulse(void)
 {
     int    i;
@@ -35,7 +38,7 @@ static void load_impulse(void)
         re_buf[i] = vzero;
         im_buf[i] = vzero;
     }
-    re_buf[0] = vone;
+    re_buf[1] = vone;
 }
 
 int main(uint64_t arg_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
@@ -59,8 +62,8 @@ int main(uint64_t arg_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
     load_impulse();
     fft_run_batch(re_buf, im_buf);
     for (i = 0; i < FFT_N; i++) {
-        float er = scalar_abs(spu_extract(re_buf[i], 0) - 1.0f);
-        float ei = scalar_abs(spu_extract(im_buf[i], 0));
+        float er = scalar_abs(spu_extract(re_buf[i], 0) - fft_ref_re((int)i));
+        float ei = scalar_abs(spu_extract(im_buf[i], 0) - fft_ref_im((int)i));
         if (er > max_err) max_err = er;
         if (ei > max_err) max_err = ei;
     }

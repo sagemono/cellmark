@@ -64,34 +64,45 @@ spu_stress_dual_kernel:
 
         .balign 128
 .Ldual_loop:
+        ai      $40, $40, -1
+        lnop
 
-.rept 64
-        /* cycle 1: FMA chain 0 (even) + shufb chain 0 (odd) */
+.rept 43
+        /* every pair: FMA (even) + shufb/rotqbi/shlqbi (odd) */
         fma     $2, $2, $70, $71
         shufb   $10, $10, $11, $72
-
-        /* cycle 2: FMA chain 1 + shufb chain 1 */
         fma     $3, $3, $70, $71
         shufb   $11, $11, $12, $73
-
-        /* cycle 3: FMA chain 2 + rotqbi chain 0 */
         fma     $4, $4, $70, $71
         rotqbi  $12, $12, $74
-
-        /* cycle 4: FMA chain 3 + rotqbi chain 1 */
         fma     $5, $5, $70, $71
         rotqbi  $13, $13, $74
-
-        /* cycle 5: FMA chain 4 + shufb chain 2 */
         fma     $6, $6, $70, $71
         shufb   $14, $14, $15, $72
-
-        /* cycle 6: FMA chain 5 + shlqbi chain 0 */
         fma     $7, $7, $70, $71
         shlqbi  $15, $15, $74
 .endr
 
-        ai      $40, $40, -1
+        /* branch hint, 253 insns ahead of the brnz */
+        nop
+        hbrr    .Ldual_branch, .Ldual_loop
+
+.rept 21
+        fma     $2, $2, $70, $71
+        shufb   $10, $10, $11, $72
+        fma     $3, $3, $70, $71
+        shufb   $11, $11, $12, $73
+        fma     $4, $4, $70, $71
+        rotqbi  $12, $12, $74
+        fma     $5, $5, $70, $71
+        rotqbi  $13, $13, $74
+        fma     $6, $6, $70, $71
+        shufb   $14, $14, $15, $72
+        fma     $7, $7, $70, $71
+        shlqbi  $15, $15, $74
+.endr
+
+.Ldual_branch:
         brnz    $40, .Ldual_loop
 
         /* reduce even pipe results */

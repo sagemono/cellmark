@@ -65,7 +65,7 @@ int main(uint64_t arg_params_ea, uint64_t arg_result_ea, uint64_t arg3, uint64_t
 }
 ```
 
-If you have additional SPU kernel files (`.c` or `.S`), drop them alongside `spu_main.c`. Convention: prefix with `spu_` so they're visually grouped.
+If you have additional SPU kernel files (`.c` or `.spu`), drop them alongside `spu_main.c`. Convention: prefix with `spu_` so they're visually grouped.
 
 ### 3. Implement the PPU driver
 
@@ -257,7 +257,7 @@ When `build.py` embeds the SPU ELF as a PPU object, the symbol prefix is derived
 If multiple benches need the same SPU helper (e.g., a DMA double buffering kernel), put it in [`engine/spu_shared/`](../engine/spu_shared/) and reference it from each bench's `SPU_BENCHES` source list. Existing examples:
 
 - `engine/spu_shared/spu_dma_kernel.c` - used by `dma` and `eib`
-- `engine/spu_shared/spu_dual_kernel.S` - used by `stress` (cell) and `burn`
+- `engine/spu_shared/spu_dual_kernel.spu` - used by `stress` (cell) and `burn`
 
 ### Resources owned by main.c
 

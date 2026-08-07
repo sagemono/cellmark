@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-extern int      current_page;       /* PAGE_CELL / PAGE_PPE / PAGE_XDR / PAGE_DISK */
+extern int      current_page;       /* index into bench_registry's module list */
 extern int      current_mode;       /* MODE_COMPUTE_* or MODE_MEMTEST */
 extern int      current_memtest;    /* MEMTEST_* or MEMTEST_AUTO_CYCLE */
 extern int      current_ppe_bench;  /* PPE_BENCH_* */

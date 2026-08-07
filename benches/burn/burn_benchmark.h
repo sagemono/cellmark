@@ -4,36 +4,50 @@
 #include <stdint.h>
 
 #define BURN_NUM_SPES           6u
-#define BURN_NUM_COMPUTE_SPES   4u
-#define BURN_NUM_DMA_SPES       2u
-#define BURN_ROLE_COMPUTE       0u
-#define BURN_ROLE_DMA           1u
 #define BURN_DMA_BUFFER_BYTES   (16u * 1024u * 1024u)
 #define BURN_DMA_CHUNK_BYTES    (16u * 1024u)
 
+#define BURN_SPE_XDR_WINDOW     (2u * 1024u * 1024u)
+#define BURN_PPE_ST_OFFSET      (12u * 1024u * 1024u)
+#define BURN_PPE_ST_BYTES       (2u * 1024u * 1024u)
+
+#define BURN_ROLE_EIB   0u
+#define BURN_ROLE_XDR   1u
+
 typedef struct {
     uint32_t spe_index;
-    uint32_t role;                 
-    uint32_t pad0;
+    uint32_t partner_idx;
+    uint32_t role;
     uint32_t pad1;
     uint64_t ea_stop_flag;
     uint64_t ea_progress;
     uint64_t ea_dma_buffer;
-    uint32_t pad[22];
+    uint64_t ea_atomic;
+    uint32_t pad[20];
 } __attribute__((aligned(128))) burn_params_t;
 
 typedef struct {
-    uint64_t counter;
-    uint64_t pad[15];
+    uint64_t flops;
+    uint64_t xdr_bytes;
+    uint64_t eib_bytes;
+    uint64_t atomic_ok;
+    uint64_t pad[12];
 } __attribute__((aligned(128))) burn_progress_t;
 
 typedef struct {
     float    spe_compute_gflops;
-    float    spe_dma_gbps;
+    float    xdr_gbps;
+    float    eib_gbps;
+    float    atomic_mops;
     float    ppe_vmx_gflops;
+    float    ppe_st_gbps;
+    float    ppe_fpu_gflops;       /* TH1 */
     float    spe_compute_util;
-    float    spe_dma_util;
+    float    xdr_util;
+    float    eib_util;
     float    ppe_vmx_util;
+    float    ppe_st_util;
+    float    ppe_fpu_util;
     float    saturation_score;
     double   elapsed_sec;
     uint32_t running;

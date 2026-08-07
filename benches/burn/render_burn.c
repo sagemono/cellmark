@@ -1,9 +1,3 @@
-/* render_burn.c - all-units saturation burn-in page
- *
- * live display only. all measurements come from burn_benchmark.c's EMA smoothed summary
- * the page itself doesn't compute anything, it's a window onto the running burn-in
- */
-
 #include <stdio.h>
 
 #include <cell/dbgfont.h>
@@ -57,10 +51,9 @@ void render_burn_stats(double elapsed)
         return;
     }
 
-    cellDbgFontConsolePrintf(dbg_console, "All Cell subsystems running simultaneously:\n");
-    cellDbgFontConsolePrintf(dbg_console, "  4 SPEs : continuous SP-FMA grind\n");
-    cellDbgFontConsolePrintf(dbg_console, "  2 SPEs : continuous XDR streaming DMA (16 MB ring)\n");
-    cellDbgFontConsolePrintf(dbg_console, "  PPE TH0: inline VMX FMA between display frames\n\n");
+    cellDbgFontConsolePrintf(dbg_console, "inferno: every measured unit at once\n");
+    cellDbgFontConsolePrintf(dbg_console, "  6 SPEs : dual-issue FMA + XDR getput + ring-pair getput + atomics\n");
+    cellDbgFontConsolePrintf(dbg_console, "  PPE TH0: 20-chain VMX + dcbz/stvx store bursts   TH1: FPU chains\n\n");
 
     if (!r->running) {
         cellDbgFontConsolePrintf(dbg_console, "(starting...)\n");
@@ -69,21 +62,36 @@ void render_burn_stats(double elapsed)
     }
 
     bar(bar_buf, sizeof(bar_buf), r->spe_compute_util);
-    snprintf(buf, sizeof(buf), "SPE compute: %6.1f GFLOPS  %s %5.1f%%  (peak 102.4 GFLOPS / 4 SPEs)", r->spe_compute_gflops, bar_buf, r->spe_compute_util * 100.0f);
+    snprintf(buf, sizeof(buf), "SPE compute: %6.1f GFLOPS  %s %5.1f%%  (solo 153.6)", r->spe_compute_gflops, bar_buf, r->spe_compute_util * 100.0f);
     cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
 
-    bar(bar_buf, sizeof(bar_buf), r->spe_dma_util);
-    snprintf(buf, sizeof(buf), "SPE XDR DMA: %6.2f GB/s    %s %5.1f%%  (peak  ~8.5 GB/s  / 2 SPEs)", r->spe_dma_gbps, bar_buf, r->spe_dma_util * 100.0f);
+    bar(bar_buf, sizeof(bar_buf), r->xdr_util);
+    snprintf(buf, sizeof(buf), "XDR DMA:     %6.2f GB/s    %s %5.1f%%  (solo 22.9)", r->xdr_gbps, bar_buf, r->xdr_util * 100.0f);
+    cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
+
+    bar(bar_buf, sizeof(bar_buf), r->eib_util);
+    snprintf(buf, sizeof(buf), "EIB LS-pair: %6.1f GB/s    %s %5.1f%%  (solo 92, 4 SPEs)", r->eib_gbps, bar_buf, r->eib_util * 100.0f);
     cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
 
     bar(bar_buf, sizeof(bar_buf), r->ppe_vmx_util);
-    snprintf(buf, sizeof(buf), "PPE VMX FMA: %6.2f GFLOPS  %s %5.1f%%  (peak ~12.0 GFLOPS / PPE TH0)", r->ppe_vmx_gflops, bar_buf, r->ppe_vmx_util * 100.0f);
+    snprintf(buf, sizeof(buf), "PPE VMX:     %6.2f GFLOPS  %s %5.1f%%  (solo 23.5)", r->ppe_vmx_gflops, bar_buf, r->ppe_vmx_util * 100.0f);
+    cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
+
+    bar(bar_buf, sizeof(bar_buf), r->ppe_st_util);
+    snprintf(buf, sizeof(buf), "PPE store:   %6.2f GB/s    %s %5.1f%%  (solo 5.0 miss-path)", r->ppe_st_gbps, bar_buf, r->ppe_st_util * 100.0f);
+    cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
+
+    bar(bar_buf, sizeof(bar_buf), r->ppe_fpu_util);
+    snprintf(buf, sizeof(buf), "PPE TH1 FPU: %6.2f GFLOPS  %s %5.1f%%  (solo 5.4)", r->ppe_fpu_gflops, bar_buf, r->ppe_fpu_util * 100.0f);
+    cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
+
+    snprintf(buf, sizeof(buf), "Atomics:     %6.2f Mops   (solo FFA 5.33; not scored)", r->atomic_mops);
     cellDbgFontConsolePrintf(dbg_console, "%s\n\n", buf);
 
     {
         float frac = r->saturation_score / 100.0f;
         bar(bar_buf, sizeof(bar_buf), frac);
-        snprintf(buf, sizeof(buf), "Saturation:  %6.1f       %s  (geomean of 3 utilisations)", r->saturation_score, bar_buf);
+        snprintf(buf, sizeof(buf), "Saturation:  %6.1f       %s  (geomean of 6 utilisations)", r->saturation_score, bar_buf);
         cellDbgFontConsolePrintf(dbg_console, "%s\n\n", buf);
     }
 

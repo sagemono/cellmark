@@ -23,13 +23,28 @@ static const pmu_event_t g_dma_pmu_events[] = {
 static const pmu_profile_t g_dma_pmu_profile = {
     g_dma_pmu_events,
     sizeof(g_dma_pmu_events) / sizeof(g_dma_pmu_events[0]),
-    0, -1
+    0, -1, "spu"
+};
+
+static const pmu_event_t g_dma_pmu_events_eib[] = {
+    { CELL_PERF_SIGNAL_EIB_TWO_OR_THREE_DATA_RINGS_WERE_BUSY, 0, 0, "RING23" },
+    { CELL_PERF_SIGNAL_EIB_ALL_DATA_RINGS_WERE_BUSY,          0, 0, "RING4"  },
+    { CELL_PERF_SIGNAL_MIC_YAC0_READ_CMD_Q_FULL,              0, 0, "RDQFUL" },
+    { CELL_PERF_SIGNAL_MIC_YAC0_WRITE_CMD_Q_FULL,             0, 0, "WRQFUL" },
+};
+
+static const pmu_profile_t g_dma_pmu_profile_eib = {
+    g_dma_pmu_events_eib,
+    sizeof(g_dma_pmu_events_eib) / sizeof(g_dma_pmu_events_eib[0]),
+    -1, -1, "eib"
 };
 
 static pmu_result_t  g_dma_pmu_result;
 static pmu_history_t g_dma_pmu_history;
+static pmu_history_t g_dma_pmu_history_eib;
 static int           g_dma_pmu_history_dir = -1;
 static uint32_t      g_dma_pmu_log_counter = 0;
+static uint32_t      g_dma_pmu_alt         = 0;
 
 #define NUM_SPES                6
 #define DMA_PER_SPE_WINDOW      (1024 * 1024)
@@ -96,6 +111,7 @@ float dma_benchmark_run(int direction, uint32_t chunk_size, uint32_t iterations)
     uint64_t t0, t1;
     uint64_t total_bytes = 0;
     int      ret, i, cause, status;
+    int      use_eib;
 
     if (!g_initialized || g_tb_freq == 0) return 0.0f;
     if (ensure_xdr_region() != 0)         return 0.0f;
@@ -137,7 +153,9 @@ float dma_benchmark_run(int direction, uint32_t chunk_size, uint32_t iterations)
         if (ret != CELL_OK) goto fail_group;
     }
 
-    pmu_begin_spu(&g_dma_pmu_profile, (uint32_t)spu_threads[0], 0);
+    use_eib = (int)(g_dma_pmu_alt++ & 1u);
+    if (use_eib) pmu_begin(&g_dma_pmu_profile_eib);
+    else         pmu_begin_spu(&g_dma_pmu_profile, (uint32_t)spu_threads[0], 0);
     SYS_TIMEBASE_GET(t0);
 
     ret = sys_spu_thread_group_start(spu_group);
@@ -159,25 +177,26 @@ float dma_benchmark_run(int direction, uint32_t chunk_size, uint32_t iterations)
     // push to history; reset on direction OR chunk_size switch since
     // each combination is a distinct workload
     if (g_dma_pmu_result.ok) {
+        const pmu_profile_t *prof = use_eib ? &g_dma_pmu_profile_eib : &g_dma_pmu_profile;
+        pmu_history_t *hist       = use_eib ? &g_dma_pmu_history_eib : &g_dma_pmu_history;
         int key = (direction << 24) | (int)chunk_size;
         static int last_key = -1;
         if (key != last_key) {
             memset(&g_dma_pmu_history, 0, sizeof(g_dma_pmu_history));
+            memset(&g_dma_pmu_history_eib, 0, sizeof(g_dma_pmu_history_eib));
             g_dma_pmu_history_dir = direction;
             g_dma_pmu_log_counter = 0;
             last_key = key;
         }
-        pmu_history_push(&g_dma_pmu_history, &g_dma_pmu_result);
+        pmu_history_push(hist, &g_dma_pmu_result);
 
         g_dma_pmu_log_counter++;
-        if ((g_dma_pmu_log_counter & 0x3) == 0) {
+        if ((g_dma_pmu_log_counter & 0x3) < 2) {
             pmu_summary_t s;
             char tag[32];
-            pmu_history_summary(&g_dma_pmu_history, &s);
-            snprintf(tag, sizeof(tag), "%s_%uB",
-                     direction == DMA_DIR_PUT ? "dma_put" : "dma_get",
-                     (unsigned)chunk_size);
-            pmu_log_dump_summary(tag, &g_dma_pmu_profile, &s);
+            pmu_history_summary(hist, &s);
+            snprintf(tag, sizeof(tag), "%s_%uB/%s", direction == DMA_DIR_PUT ? "dma_put" : "dma_get", (unsigned)chunk_size, prof->name);
+            pmu_log_dump_summary(tag, prof, &s);
         }
     }
 

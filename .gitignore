@@ -2,6 +2,8 @@
 !/ppu/main.c
 
 /engine/*
+!/engine/autobench.c
+!/engine/autobench.h
 !/engine/bench_modules.c
 !/engine/bench_registry.c
 !/engine/cell_pmu.c
@@ -22,7 +24,7 @@
 !/engine/spu_shared/
 /engine/spu_shared/*
 !/engine/spu_shared/spu_dma_kernel.c
-!/engine/spu_shared/spu_dual_kernel.S
+!/engine/spu_shared/spu_dual_kernel.spu
 
 /include/*
 !/include/bench.h
@@ -48,6 +50,8 @@
 !/benches/ppe/
 !/benches/workload/
 !/benches/mandelbrot/
+!/benches/mandelbrot_rsx/
+!/benches/kleinian/
 !/benches/_template/
 
 /benches/atomic/*
@@ -58,7 +62,7 @@
 /benches/branch/*
 !/benches/branch/branch_benchmark.c
 !/benches/branch/branch_benchmark.h
-!/benches/branch/spu_branch_kernel.S
+!/benches/branch/spu_branch_kernel.spu
 !/benches/branch/spu_branch_main.c
 
 /benches/burn/*
@@ -71,12 +75,12 @@
 !/benches/cell/render_cell.c
 !/benches/cell/spu/
 /benches/cell/spu/*
-!/benches/cell/spu/spu_dp_fma_kernel.S
-!/benches/cell/spu/spu_fma_kernel.S
-!/benches/cell/spu/spu_int_kernel.S
+!/benches/cell/spu/spu_dp_fma_kernel.spu
+!/benches/cell/spu/spu_fma_kernel.spu
+!/benches/cell/spu/spu_int_kernel.spu
 !/benches/cell/spu/spu_memtest.c
-!/benches/cell/spu/spu_recip_kernel.S
-!/benches/cell/spu/spu_shuf_kernel.S
+!/benches/cell/spu/spu_recip_kernel.spu
+!/benches/cell/spu/spu_shuf_kernel.spu
 !/benches/cell/spu/spu_stress.c
 
 /benches/disk/*
@@ -135,6 +139,7 @@
 /docs/*
 !/docs/adding_a_benchmark.md
 !/docs/architecture.md
+!/docs/autobench.md
 !/docs/disk_tuning.md
 !/docs/cell_tuning.md
 !/docs/ppe_tuning.md

@@ -9,6 +9,8 @@ extern const bench_module_t bench_fabric;
 extern const bench_module_t bench_workload;
 extern const bench_module_t bench_burn;
 extern const bench_module_t bench_mandelbrot;
+extern const bench_module_t bench_mandelbrot_rsx;
+extern const bench_module_t bench_kleinian;
 
 const bench_module_t *const cellmark_bench_registry[] = {
     &bench_cell,
@@ -20,5 +22,7 @@ const bench_module_t *const cellmark_bench_registry[] = {
     &bench_workload,
     &bench_burn,
     &bench_mandelbrot,
+    &bench_mandelbrot_rsx,
+    &bench_kleinian,
     0,
 };

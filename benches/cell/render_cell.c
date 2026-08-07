@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <stdint.h>
 
+#include <sys/time_util.h>
+
 #include <cell/dbgfont.h>
 
 #include "stress_common.h"
@@ -48,14 +50,32 @@ const char *ops_unit_name(void)
     }
 }
 
+static int      s_rate_mode = -1;
+static uint64_t s_rate_epoch_tb = 0;
+static uint64_t s_rate_base[MAX_SPES];
+
 void render_compute_stats(double elapsed)
 {
     float total_gops = 0.0f;
+    float spe_rate[MAX_SPES];
     uint32_t total_errors = 0;
+    uint64_t now_tb;
+    double   dt;
     int all_stable = 1;
     int i;
     char buf[256];
     const char *unit = ops_unit_name();
+
+    (void)elapsed;
+
+    SYS_TIMEBASE_GET(now_tb);
+    if (current_mode != s_rate_mode) {
+        s_rate_mode     = current_mode;
+        s_rate_epoch_tb = now_tb;
+        for (i = 0; i < num_spes_active; i++)
+            s_rate_base[i] = spe_results[i].total_flops;
+    }
+    dt = (double)(now_tb - s_rate_epoch_tb) / (double)tb_frequency;
 
     for (i = 0; i < num_spes_active; i++) {
         if (spe_results[i].verify_errors > 0)
@@ -63,10 +83,18 @@ void render_compute_stats(double elapsed)
         total_errors += spe_results[i].verify_errors;
     }
 
-    if (elapsed > 0.01) {
-        for (i = 0; i < num_spes_active; i++) {
-            total_gops += (float)((double)spe_results[i].total_flops / (elapsed * 1e9));
+    for (i = 0; i < num_spes_active; i++) {
+        uint64_t f = spe_results[i].total_flops;
+        spe_rate[i] = 0.0f;
+        if (f < s_rate_base[i]) {
+            // SPE kernel restarted and zeroed its counter after tjhe baseline snapshot, now re baseline it
+            s_rate_base[i]  = f;
+            s_rate_epoch_tb = now_tb;
+            dt = 0.0;
         }
+        if (dt > 0.01)
+            spe_rate[i] = (float)((double)(f - s_rate_base[i]) / (dt * 1e9));
+        total_gops += spe_rate[i];
     }
 
     float peak_gops  = get_peak_ops_stock();
@@ -78,13 +106,9 @@ void render_compute_stats(double elapsed)
     cellDbgFontConsolePrintf(dbg_console, "--------------------------------------------\n");
 
     for (i = 0; i < num_spes_active; i++) {
-        float spe_gops = 0.0f;
-        if (elapsed > 0.01)
-            spe_gops = (float)((double)spe_results[i].total_flops / (elapsed * 1e9));
-
         snprintf(buf, sizeof(buf),
             "SPE %d: %7.2f %s | Batches: %7u | Err: %u%s",
-            i, spe_gops, unit,
+            i, spe_rate[i], unit,
             spe_results[i].batches_done,
             spe_results[i].verify_errors,
             (spe_results[i].verify_errors > 0) ? " [FAIL]" : "");

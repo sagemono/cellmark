@@ -121,10 +121,7 @@ void cellmark_engine_handle_input(uint16_t pressed1, uint16_t pressed2)
 
     if (pressed2 & 0x01) cat_dir = -1;
     if (pressed2 & 0x02) cat_dir = +1;
-    if (pressed2 & 0x04) in_dir  = -1;
     if (pressed2 & 0x08) in_dir  = +1;
-    if (pressed1 & 0x10) in_dir  = -1;
-    if (pressed1 & 0x40) in_dir  = +1;
 
     if (cat_dir != 0 && g_num_categories > 0) {
         int nc = (g_current_cat + cat_dir + g_num_categories) % g_num_categories;
@@ -179,6 +176,21 @@ void cellmark_engine_shutdown(void)
 const bench_module_t *cellmark_engine_current_module(void)
 {
     return current_module();
+}
+
+int cellmark_engine_select(const char *id)
+{
+    int c, i;
+    for (c = 0; c < g_num_categories; c++) {
+        for (i = 0; i < g_categories[c].count; i++) {
+            const bench_module_t *m = cellmark_bench_registry[g_categories[c].first_idx + i];
+            if (m->id && strcmp(m->id, id) == 0) {
+                switch_to(c, i);
+                return 0;
+            }
+        }
+    }
+    return -1;
 }
 
 const char *cellmark_engine_current_category(void)

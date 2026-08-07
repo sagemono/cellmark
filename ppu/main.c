@@ -5,6 +5,7 @@
 #include <sys/process.h>
 #include <sys/time_util.h>
 #include <sys/sys_time.h>
+#include <sys/memory.h>
 
 #include <cell/gcm.h>
 #include <cell/sysmodule.h>
@@ -18,6 +19,7 @@
 #include "spu.h"
 #include "cellmark.h"
 #include "cellmark_engine.h"
+#include "autobench.h"
 #include "render.h"
 #include "pmu.h"
 #include "cell_pmu.h"
@@ -25,7 +27,7 @@
 
 SYS_PROCESS_PARAM(1001, 0x100000);
 
-int      current_page      = PAGE_CELL;
+int      current_page      = 0;   /* bench_registry index (0 = cell) */
 int      current_mode      = MODE_COMPUTE_SP;
 int      current_memtest   = MEMTEST_AUTO_CYCLE;
 int      current_ppe_bench = PPE_BENCH_VMX_FMA;
@@ -111,7 +113,34 @@ int main(void)
     SYS_TIMEBASE_GET(tb_start);
     printf("cellmark: screen = %ux%u\n", screen_width, screen_height);
 
-    /* memtest region (used by cell stress, xdr memtest, and burn-in) */
+    {
+        extern void ppe_pgsz_set_regions(void *p64k, void *p1m);
+        sys_memory_info_t mi;
+        sys_addr_t a64k = 0, a1m = 0;
+        int r1, r2;
+
+        if (sys_memory_get_user_memory_size(&mi) == CELL_OK)
+            printf("cellmark: user memory total=%uMB avail=%uMB\n", (unsigned)(mi.total_user_memory >> 20), (unsigned)(mi.available_user_memory >> 20));
+
+        r1 = sys_memory_allocate(8u * 1024u * 1024u, SYS_MEMORY_PAGE_SIZE_64K, &a64k);
+        r2 = sys_memory_allocate(8u * 1024u * 1024u, SYS_MEMORY_PAGE_SIZE_1M,  &a1m);
+        printf("cellmark: pgsz 64k rc=0x%08x @%08llx  1m rc=0x%08x @%08llx\n", r1, (unsigned long long)a64k, r2, (unsigned long long)a1m);
+        if (r1 == CELL_OK && r2 == CELL_OK)
+            ppe_pgsz_set_regions((void *)(uintptr_t)a64k, (void *)(uintptr_t)a1m);
+
+        {
+            sys_page_attr_t pa;
+            static uint8_t s_probe[16];
+            if (sys_memory_get_page_attribute((sys_addr_t)(uintptr_t)s_probe, &pa) == CELL_OK)
+                printf("cellmark: .bss page_size=%uK\n", (unsigned)(pa.page_size >> 10));
+            if (a1m && sys_memory_get_page_attribute(a1m, &pa) == CELL_OK)
+                printf("cellmark: 1m region page_size=%uK\n", (unsigned)(pa.page_size >> 10));
+            if (a64k && sys_memory_get_page_attribute(a64k, &pa) == CELL_OK)
+                printf("cellmark: 64k region page_size=%uK\n", (unsigned)(pa.page_size >> 10));
+        }
+    }
+
+    // memtest region (used by cell stress, xdr memtest, and burn-in)
     {
         static const uint32_t try_mb[] = { 384, 256, 192, 128, 64, 32, 0 };
         int ti;
@@ -138,6 +167,8 @@ int main(void)
     if (ret != 0) { printf("init_spu failed: 0x%x\n", ret); return 1; }
 
     cellmark_engine_init(tb_frequency, memtest_region, memtest_region_size);
+
+    autobench_init();
 
     cellPadInit(1);
 
@@ -204,6 +235,9 @@ int main(void)
                 write_log("pass complete");
             }
         }
+
+        if (autobench_tick(tb_frequency))
+            app_running = 0;
 
         cellmark_engine_tick(tb_frequency);
 

@@ -13,13 +13,13 @@
 #include "render.h"
 #include "cellmark_version.h"
 
-#define PI_REF_DIGITS_PER_SEC   40.0f
-#define FFT_REF_POINTS_PER_SEC  184.82e6f
-#define NBODY_REF_MPAIRS_PER_SEC  2195.3f
+#define PI_REF_DIGITS_PER_SEC   321.2f
+#define FFT_REF_POINTS_PER_SEC  725.74e6f
+#define NBODY_REF_MPAIRS_PER_SEC  3977.8f
 
 static const char *workload_names[WORKLOAD_COUNT] = {
     "Pi (BBP digit extract)",
-    "FFT (radix-2 complex SP, N=1024)",
+    "FFT (radix-4 complex SP, N=1024)",
     "N-body (gravitational, N=4080)",
 };
 

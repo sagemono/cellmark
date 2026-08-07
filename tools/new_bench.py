@@ -64,7 +64,7 @@ def main() -> int:
             print('[new_bench] dropped spu_main.c (--no-spu)')
 
     for f in target.rglob('*'):
-        if f.is_file() and f.suffix in ('.c', '.h', '.S', '.md'):
+        if f.is_file() and f.suffix in ('.c', '.h', '.spu', '.md'):
             replace_in_file(f, 'template', name)
 
     bench_c = target / 'bench.c'

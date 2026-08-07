@@ -1,25 +1,39 @@
 /*
- * spu_recip_kernel.S reciprocal + rsqrt chain stress loop
+ * spu_recip_kernel.spu reciprocal + rsqrt chain stress loop
  * Probably the worst one to write
  * 6 independent reciprocal chains: frest -> fi -> fnms -> fma
  * 6 independent rsqrt chains: frsqest -> and -> fi -> fm -> fnms -> fm -> fma
  *
- * 6 chains perfectly hides all inter stage latencies with zero stalls:
- *   frest(4cyc):   6 insns gap before fi use     = 2 spare cycles
- *   fi(6cyc):      exactly 6 insns before fnms   = zero stall
- *   fnms(6cyc):    exactly 6 insns before fma    = zero stall
- *   frsqest(4cyc): 12 insns before fi use        = plenty of slack
- *   and(2cyc):     provides extra slack for fi
- *   fi(6cyc):      exactly 6 insns before fm     = zero stall
- *   fm(6cyc):      exactly 6 insns before fnms   = zero stall
- *   fnms(6cyc):    exactly 6 insns before fm     = zero stall
- *   fm(6cyc):      exactly 6 insns before fma    = zero stall
+ * frest/frsqest are class SH = ODD pipe, 4-cycle latency (SPE Users Manual table 5.3), so they pair with an even-pipe nop BEFORE them, not an lnop after
+ * 
+ * the old (frest, lnop) pairs were odd+odd and serialised, costing 12 cycles per block
  *
- * OPS accounting: all even pipe instructions * 4 SIMD lanes
- *   Recip: 4 insns/chain * 6 chains * 4 lanes = 96 ops/block
- *   Rsqrt: 7 insns/chain * 6 chains * 4 lanes = 168 ops/block
- *   Total per .rept block: 264 ops
- *   Total = (iterations/8) * 264 * 8 = iterations * 264
+ * fi is class FI = 7-cycle latency (not 6), so a consumer block placed exactly 6 pairs later stalls
+ * 
+ * the recip and rsqrt stages are interleaved so every fi consumer sits >=12 cycles downstream:
+ *
+ *   cycle  0-5   (nop,  frest)   recip estimate      ready i+4
+ *   cycle  6-11  (nop,  frsqest) rsqrt estimate      ready i+10
+ *   cycle 12-17  (fi_r, lnop)    recip interpolate   ready i+19
+ *   cycle 18-23  (and,  lnop)    abs(x) for rsqrt    ready i+20
+ *   cycle 24-29  (fi_q, lnop)    rsqrt interpolate   ready i+31
+ *   cycle 30-35  (fnms, lnop)    recip NR error      ready i+36
+ *   cycle 36-41  (fm,   lnop)    rsqrt t1 = |x|*y    ready i+42
+ *   cycle 42-47  (fma,  lnop)    recip refine        ready i+48
+ *   cycle 48-53  (fnms, lnop)    rsqrt NR error      ready i+54
+ *   cycle 54-59  (fm,   lnop)    rsqrt half corr     ready i+60
+ *   cycle 60-65  (fma,  lnop)    rsqrt refine        ready i+66
+ *
+ * 66 issue cycles per block plus one unavoidable stall: an SP-class instruction cannot issue in the cycle directly after an FI-class instruction 
+ * (shared FPU operand latch / result bus, SPE Users Manual 3.1.4.3)
+ * 
+ * so the fnms following the rsqrt-interpolate block slips 1 cycle Every stage order pays it once, all downstream 
+ * blocks are SP and the 'and' block must precede the fi that reads it, giving 67 cycles per block
+ * 
+ * the first block's leading nop is the loop decrement and the last block carries the hbrr for the backward branch (35 insns / ~17 cycles ahead, within hint range)
+ *
+ * OPS accounting unchanged: 11 insns/chain-pair * 6 chains * 4 lanes
+ *   = 264 ops per block, total = iterations * 264
  *
  * uint32_t spu_stress_recip_kernel(uint32_t iterations);
  */
@@ -29,57 +43,41 @@
         .type   spu_stress_recip_kernel, @function
         .balign 8
 
-spu_stress_recip_kernel:
-        rotmi   $50, $3, -3             /* loop count = iterations / 8 */
+// one 66-cycle block; first=1 folds the loop decrement into the lead even slot, hint=1 replaces one lnop with the branch hint
+.macro recip_rsqrt_block first=0, hint=0
 
-        /* constants */
-        ilhu    $70, 0x3f80             /* 1.0f */
-        ilhu    $71, 0x3f00             /* 0.5f */
-        ilhu    $72, 0x7fff
-        iohl    $72, 0xffff             /* 0x7fffffff = abs mask */
-
-        /* init 6 reciprocal input chains with distinct positive values */
-        ilhu    $2, 0x4000              /* 2.0f */
-        ilhu    $3, 0x4040              /* 3.0f */
-        ilhu    $4, 0x4080              /* 4.0f */
-        ilhu    $5, 0x40a0              /* 5.0f */
-        ilhu    $6, 0x40c0              /* 6.0f */
-        ilhu    $7, 0x40e0              /* 7.0f */
-
-        /* init 6 rsqrt input chains with distinct positive values */
-        ilhu    $8,  0x4100             /* 8.0f */
-        ilhu    $9,  0x4110             /* 9.0f-ish */
-        ilhu    $10, 0x4120             /* 10.0f */
-        ilhu    $11, 0x4130             /* 11.0f */
-        ilhu    $12, 0x4140             /* 12.0f */
-        ilhu    $13, 0x4150             /* 13.0f */
-
-        .balign 128
-.Lrecip_loop:
-
-.rept 8
-        /* !!!!! 6x reciprocal chains (frest -> fi -> fnms -> fma) !!!!!
-         * $2-$7:   inputs/outputs (reciprocal of reciprocal oscillates)
-         * $20-$25: frest estimates
-         * $26-$31: fnms Newton Raphson temps because thank sony for this retarded ISA with no div instruction
-         */
-
-        /* step 1: estimate 1/x (frest, 4-cycle latency) */
+        // rsqrt estimate + recip estimate (odd pipe, even slots free)
+.if \first
+        ai      $50, $50, -1
+.else
+        nop
+.endif
         frest   $20, $2
-        lnop
+        nop
         frest   $21, $3
-        lnop
+        nop
         frest   $22, $4
-        lnop
+        nop
         frest   $23, $5
-        lnop
+        nop
         frest   $24, $6
-        lnop
+        nop
         frest   $25, $7
-        lnop
 
-        /* step 2: interpolate (fi, 6-cycle latency)
-         * frest results ready: issued 6 cycles ago = no stall */
+        nop
+        frsqest $32, $8
+        nop
+        frsqest $33, $9
+        nop
+        frsqest $34, $10
+        nop
+        frsqest $35, $11
+        nop
+        frsqest $36, $12
+        nop
+        frsqest $37, $13
+
+        // recip interpolate
         fi      $20, $2,  $20
         lnop
         fi      $21, $3,  $21
@@ -93,60 +91,7 @@ spu_stress_recip_kernel:
         fi      $25, $7,  $25
         lnop
 
-        /* step 3: NR: t = -(x*y - 1.0) (fnms, 6-cycle latency)
-         * fi results exactly available - no stall */
-        fnms    $26, $2,  $20, $70
-        lnop
-        fnms    $27, $3,  $21, $70
-        lnop
-        fnms    $28, $4,  $22, $70
-        lnop
-        fnms    $29, $5,  $23, $70
-        lnop
-        fnms    $30, $6,  $24, $70
-        lnop
-        fnms    $31, $7,  $25, $70
-        lnop
-
-        /* step 4: refine: y = t*y + y (fma, 6-cycle latency)
-         * fnms results exactly available - no stall */
-        fma     $2,  $26, $20, $20
-        lnop
-        fma     $3,  $27, $21, $21
-        lnop
-        fma     $4,  $28, $22, $22
-        lnop
-        fma     $5,  $29, $23, $23
-        lnop
-        fma     $6,  $30, $24, $24
-        lnop
-        fma     $7,  $31, $25, $25
-        lnop
-
-        /* ---- 6x rsqrt chains (frsqest -> and -> fi -> fm -> fnms -> fm -> fma) ----
-         * $8-$13:  inputs/outputs
-         * $32-$37: frsqest estimates
-         * $38-$43: abs(x) values, reused as fm intermediates
-         * $44-$49: fnms and fm correction temps
-         */
-
-        /* step 1: rsqrt estimate (frsqest, 4-cycle latency) */
-        frsqest $32, $8
-        lnop
-        frsqest $33, $9
-        lnop
-        frsqest $34, $10
-        lnop
-        frsqest $35, $11
-        lnop
-        frsqest $36, $12
-        lnop
-        frsqest $37, $13
-        lnop
-
-        /* step 1.5: abs(x) for fi (and, 2-cycle latency)
-         * independent of frsqest - provides 12-cycle gap before fi uses frsqest */
-        /* and is even pipe; pair with lnop (odd) to dual issue */
+        // abs(x) for the rsqrt interpolate
         and     $38, $8,  $72
         lnop
         and     $39, $9,  $72
@@ -160,8 +105,7 @@ spu_stress_recip_kernel:
         and     $43, $13, $72
         lnop
 
-        /* step 2: interpolate (fi, 6-cycle latency)
-         * frsqest was 12 insns ago (plenty), and $38 was 6 insns ago (exact) */
+        // rsqrt interpolate
         fi      $32, $38, $32
         lnop
         fi      $33, $39, $33
@@ -175,8 +119,21 @@ spu_stress_recip_kernel:
         fi      $37, $43, $37
         lnop
 
-        /* step 3: abs(x) * estimate (fm, 6-cycle latency)
-         * fi results exactly available - no stall */
+        // recip NR: t = -(x*y - 1.0)
+        fnms    $26, $2,  $20, $70
+        lnop
+        fnms    $27, $3,  $21, $70
+        lnop
+        fnms    $28, $4,  $22, $70
+        lnop
+        fnms    $29, $5,  $23, $70
+        lnop
+        fnms    $30, $6,  $24, $70
+        lnop
+        fnms    $31, $7,  $25, $70
+        lnop
+
+        // rsqrt t1 = |x| * y
         fm      $38, $38, $32
         lnop
         fm      $39, $39, $33
@@ -190,10 +147,27 @@ spu_stress_recip_kernel:
         fm      $43, $43, $37
         lnop
 
-        /* step 4: NR error: -(t1*y - 1.0) (fnms, 6-cycle latency)
-         * fm results exactly available - no stall */
-        fnms    $44, $38, $32, $70
+        // recip refine: y = t*y + y
+        fma     $2,  $26, $20, $20
         lnop
+        fma     $3,  $27, $21, $21
+        lnop
+        fma     $4,  $28, $22, $22
+        lnop
+        fma     $5,  $29, $23, $23
+        lnop
+        fma     $6,  $30, $24, $24
+        lnop
+        fma     $7,  $31, $25, $25
+        lnop
+
+        // rsqrt NR error: -(t1*y - 1.0)
+        fnms    $44, $38, $32, $70
+.if \hint
+        hbrr    .Lrecip_branch, .Lrecip_loop
+.else
+        lnop
+.endif
         fnms    $45, $39, $33, $70
         lnop
         fnms    $46, $40, $34, $70
@@ -205,8 +179,7 @@ spu_stress_recip_kernel:
         fnms    $49, $43, $37, $70
         lnop
 
-        /* step 5: half correction (fm, 6-cycle latency)
-         * fnms results exactly available - no stall */
+        // rsqrt half correction
         fm      $44, $44, $71
         lnop
         fm      $45, $45, $71
@@ -220,8 +193,7 @@ spu_stress_recip_kernel:
         fm      $49, $49, $71
         lnop
 
-        /* step 6: refine: y2 = (t/2)*y + y (fma, 6-cycle latency)
-         * fm results exactly available - no stall */
+        // rsqrt refine: y2 = (t/2)*y + y
         fma     $8,  $44, $32, $32
         lnop
         fma     $9,  $45, $33, $33
@@ -234,9 +206,42 @@ spu_stress_recip_kernel:
         lnop
         fma     $13, $49, $37, $37
         lnop
-.endr
+.endm
 
-        ai      $50, $50, -1
+spu_stress_recip_kernel:
+        rotmi   $50, $3, -3             // loop count = iterations / 8
+
+        // constants
+        ilhu    $70, 0x3f80             // 1.0f
+        ilhu    $71, 0x3f00             // 0.5f
+        ilhu    $72, 0x7fff
+        iohl    $72, 0xffff             // 0x7fffffff = abs mask
+
+        // init 6 reciprocal input chains with distinct positive values
+        ilhu    $2, 0x4000              // 2.0f
+        ilhu    $3, 0x4040              // 3.0f
+        ilhu    $4, 0x4080              // 4.0f
+        ilhu    $5, 0x40a0              // 5.0f
+        ilhu    $6, 0x40c0              // 6.0f
+        ilhu    $7, 0x40e0              // 7.0f
+
+        // init 6 rsqrt input chains with distinct positive values
+        ilhu    $8,  0x4100             // 8.0f
+        ilhu    $9,  0x4110             // 9.0f-ish
+        ilhu    $10, 0x4120             // 10.0f
+        ilhu    $11, 0x4130             // 11.0f
+        ilhu    $12, 0x4140             // 12.0f
+        ilhu    $13, 0x4150             // 13.0f
+
+        .balign 128
+.Lrecip_loop:
+        recip_rsqrt_block first=1
+.rept 6
+        recip_rsqrt_block
+.endr
+        recip_rsqrt_block hint=1
+
+.Lrecip_branch:
         brnz    $50, .Lrecip_loop
 
         /* reduce recip results */

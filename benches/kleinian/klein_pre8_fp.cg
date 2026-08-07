@@ -1,0 +1,53 @@
+// parts of this benchmark are derrived of others' work, see LICENSE under this directory
+// https://github.com/mschilder123/boxplorer2
+
+#define KP_ITERS 8
+#define KP_STEPS 80
+
+float kp_de(float3 p, float3 cs, float ksize, float pzpar, float dmult)
+{
+    float dfac = 1.0;
+    int i;
+    for (i = 0; i < KP_ITERS; i++) {
+        p = 2.0 * clamp(p, -cs, cs) - p;
+        float r2 = dot(p, p);
+        float k = max(ksize / max(r2, 1e-12), 1.0);
+        p *= k;
+        dfac *= k;
+    }
+    {
+        float lxy = length(p.xy);
+        float rxy = lxy - pzpar;
+        float shape = abs(lxy * p.z) / max(length(p), 1e-12);
+        return dmult * max(rxy, shape) / dfac;
+    }
+}
+
+void main(
+    float2 uv : TEXCOORD0,
+
+    uniform float4 camPos,
+    uniform float4 camFwd,
+    uniform float4 camRight,   // pre-scaled by tan(fov/2), same as the SPE params
+    uniform float4 camUp,
+    uniform float4 deParam,    // xyz = CSize, w = Size
+    uniform float4 mParam,     // x = ZHole, y = DIST_MULT, z = cone_k, w = margin
+
+    out float4 oColor : COLOR)
+{
+    float3 dir = normalize(camFwd.xyz + uv.x * camRight.xyz + uv.y * camUp.xyz);
+    float t = 0.0;
+    int s;
+    for (s = 0; s < KP_STEPS; s++) {
+        float d = abs(kp_de(camPos.xyz + dir * t, deParam.xyz, deParam.w, mParam.x, mParam.y));
+        d = d - mParam.z * t - mParam.w;
+        if (d <= 0.0) break;
+        t += d * 0.9;
+        if (t > 10.0) break;
+    }
+    {
+        float v  = min(t, 10.0) * 25.5;
+        float hi = floor(v);
+        oColor = float4(hi * (1.0 / 255.0), frac(v), (float)s * (1.0 / 255.0), 1.0);
+    }
+}

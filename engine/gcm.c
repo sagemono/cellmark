@@ -175,6 +175,20 @@ int gcm_unmap_main_buffer(uint32_t io_offset)
     return ret;
 }
 
+uint32_t gcm_scanout_depth_offset(void)
+{
+    return depth_offset;
+}
+
+void *gcm_local_heap_alloc(uint32_t size, uint32_t align)
+{
+    uintptr_t base    = (uintptr_t)local_heap_ptr;
+    uintptr_t aligned = (base + (uintptr_t)align - 1) & ~((uintptr_t)align - 1);
+    void *result = (void *)aligned;
+    local_heap_ptr = (void *)(aligned + size);
+    return result;
+}
+
 void gcm_blit_main_to_screen(uint32_t src_io_offset, uint32_t src_pitch, uint32_t src_w, uint32_t src_h)
 {
     CellGcmContextData *ctx = gCellGcmCurrentContext;
@@ -222,6 +236,13 @@ void gcm_blit_main_to_screen_scaled(uint32_t src_io_offset, uint32_t src_pitch, 
 
     cellGcmSetTransferScaleMode(ctx, CELL_GCM_TRANSFER_MAIN_TO_LOCAL, CELL_GCM_TRANSFER_SURFACE);
     cellGcmSetTransferScaleSurface(ctx, &scale, &surf);
+}
+
+void gcm_copy_prev_frame_to_current(void)
+{
+    CellGcmContextData *ctx = gCellGcmCurrentContext;
+    uint32_t prev_idx = frame_index ^ 1u;
+    cellGcmSetTransferImage(ctx, CELL_GCM_TRANSFER_LOCAL_TO_LOCAL, color_offset[frame_index], color_pitch, 0, 0, color_offset[prev_idx], color_pitch, 0, 0, screen_width, screen_height, 4);
 }
 
 void flip_frame(void)

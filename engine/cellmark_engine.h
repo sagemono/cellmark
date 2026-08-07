@@ -17,4 +17,6 @@ void cellmark_engine_shutdown(void);
 const bench_module_t *cellmark_engine_current_module(void);
 const char           *cellmark_engine_current_category(void);
 
+int cellmark_engine_select(const char *id);
+
 #endif /* CELLMARK_ENGINE_H */

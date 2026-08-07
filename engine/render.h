@@ -21,8 +21,10 @@ void render_burn_stats(double elapsed);
 
 #ifdef CELLMARK_DECR
 #define LOG_PATH "/dev_hdd0/game/CELLMARKD/USRDIR/cellmark.log"
+#define AUTOBENCH_RESULT_PATH "/dev_hdd0/game/CELLMARKD/USRDIR/cellmark_results.txt"
 #else
 #define LOG_PATH "/dev_hdd0/game/CELLMARK0/USRDIR/cellmark.log"
+#define AUTOBENCH_RESULT_PATH "/dev_hdd0/game/CELLMARK0/USRDIR/cellmark_results.txt"
 #endif
 void write_log(const char *reason);
 

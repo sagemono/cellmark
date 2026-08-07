@@ -33,7 +33,7 @@ cellmark/
 │   ├── sysmon.{c,h}            thermal/fan/IP/etc. status string
 │   └── spu_shared/             SPU code used by multiple benches
 │       ├── spu_dma_kernel.c    used by bench_dma + bench_eib
-│       └── spu_dual_kernel.S   used by bench_cell + bench_burn
+│       └── spu_dual_kernel.spu used by bench_cell + bench_burn
 │
 ├── benches/                    one directory per benchmark
 │   ├── _template/              starter skeleton (tools/new_bench.py

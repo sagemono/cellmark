@@ -44,6 +44,7 @@ PPU_CC     = CELL_HOST / 'ppu' / 'bin' / 'ppu-lv2-gcc.exe'
 PPU_OBJCOPY= CELL_HOST / 'ppu' / 'bin' / 'ppu-lv2-objcopy.exe'
 PPU_NM     = CELL_HOST / 'ppu' / 'bin' / 'ppu-lv2-nm.exe'
 SPU_CC     = CELL_HOST / 'spu' / 'bin' / 'spu-lv2-gcc.exe'
+SCE_CGC    = CELL_HOST / 'Cg' / 'bin' / 'sce-cgc.exe'
 PPU_TARGET = CELL_SDK / 'target' / 'ppu'
 SPU_TARGET = CELL_SDK / 'target' / 'spu'
 DBGFONT_LIB= PPU_TARGET / 'lib' / 'libdbgfont_gcm.a'
@@ -64,12 +65,12 @@ def find_make_fself() -> Path | None:
 SPU_BENCHES: dict[str, list[str]] = {
     'stress':  ['benches/cell/spu/spu_stress.c',
                 'benches/cell/spu/spu_memtest.c',
-                'benches/cell/spu/spu_fma_kernel.S',
-                'benches/cell/spu/spu_dp_fma_kernel.S',
-                'benches/cell/spu/spu_int_kernel.S',
-                'benches/cell/spu/spu_recip_kernel.S',
-                'benches/cell/spu/spu_shuf_kernel.S',
-                'engine/spu_shared/spu_dual_kernel.S'],
+                'benches/cell/spu/spu_fma_kernel.spu',
+                'benches/cell/spu/spu_dp_fma_kernel.spu',
+                'benches/cell/spu/spu_int_kernel.spu',
+                'benches/cell/spu/spu_recip_kernel.spu',
+                'benches/cell/spu/spu_shuf_kernel.spu',
+                'engine/spu_shared/spu_dual_kernel.spu'],
     'dma':     ['benches/dma/spu_dma_main.c',
                 'engine/spu_shared/spu_dma_kernel.c'],
     'eib':     ['benches/eib/spu_eib_main.c',
@@ -77,7 +78,7 @@ SPU_BENCHES: dict[str, list[str]] = {
     'atomic':  ['benches/atomic/spu_atomic_main.c'],
     'mbox':    ['benches/mbox/spu_mbox_main.c'],
     'branch':  ['benches/branch/spu_branch_main.c',
-                'benches/branch/spu_branch_kernel.S'],
+                'benches/branch/spu_branch_kernel.spu'],
     'pi':      ['benches/pi/spu_pi_main.c',
                 'benches/pi/spu_pi_kernel.c'],
     'fft':     ['benches/fft/spu_fft_main.c',
@@ -85,8 +86,19 @@ SPU_BENCHES: dict[str, list[str]] = {
     'nbody':   ['benches/nbody/spu_nbody_main.c',
                 'benches/nbody/spu_nbody_kernel.c'],
     'burn':    ['benches/burn/spu_burn_main.c',
-                'engine/spu_shared/spu_dual_kernel.S'],
+                'engine/spu_shared/spu_dual_kernel.spu'],
     'mandelbrot':['benches/mandelbrot/spu_mandelbrot_main.c'],
+    'kleinian':['benches/kleinian/spu_kleinian_main.c'],
+}
+
+CG_SHADERS: dict[str, list[str]] = {
+    'mandelbrot_rsx': ['benches/mandelbrot_rsx/mandelbrot_vp.cg',
+                       'benches/mandelbrot_rsx/mandelbrot_fp.cg',
+                       'benches/mandelbrot_rsx/mandelbrot_fixed_fp.cg'],
+    'kleinian_rsx':   ['benches/kleinian/klein_post_vp.cg',
+                       'benches/kleinian/klein_post_fp.cg',
+                       'benches/kleinian/klein_pre8_fp.cg',
+                       'benches/kleinian/klein_pre11_fp.cg'],
 }
 
 PPU_SOURCES: list[str] = [
@@ -94,6 +106,7 @@ PPU_SOURCES: list[str] = [
     'engine/cellmark_engine.c',
     'engine/bench_modules.c',
     'engine/bench_registry.c',
+    'engine/autobench.c',
     'engine/gcm.c', 'engine/spu.c', 'engine/render.c',
     'engine/pmu.c', 'engine/cell_pmu.c', 'engine/sysmon.c',
     'benches/cell/render_cell.c',
@@ -112,6 +125,11 @@ PPU_SOURCES: list[str] = [
     'benches/burn/burn_benchmark.c', 'benches/burn/render_burn.c',
     'benches/mandelbrot/mandelbrot_benchmark.c',
     'benches/mandelbrot/render_mandelbrot.c',
+    'benches/mandelbrot_rsx/mandelbrot_rsx_benchmark.c',
+    'benches/mandelbrot_rsx/render_mandelbrot_rsx.c',
+    'benches/kleinian/kleinian_benchmark.c',
+    'benches/kleinian/render_kleinian.c',
+    'benches/kleinian/kleinian_rsx.c',
 ]
 
 PPU_LIBS_RETAIL = [
@@ -128,11 +146,12 @@ PPU_CFLAGS_BASE = [
 SPU_CFLAGS_BASE = ['-W', '-Wall', '-O3', '-g', '-funroll-loops']
 
 SPU_CFLAGS_OVERRIDES: dict[str, list[str]] = {
-    'stress': ['-W', '-Wall', '-O2', '-g', '-funroll-loops'],
+    'stress': ['-W', '-Wall', '-O3', '-g', '-funroll-loops'],
 }
 
 SPU_LIBS: dict[str, list[str]] = {
     'fft': ['-lm'],
+    'kleinian': ['-lm'],
 }
 
 class BuildError(Exception):
@@ -182,6 +201,17 @@ def sanity_check_toolchain() -> None:
         if not Path(path).exists():
             fail(f'{label} not found at {path}')
 
+def spu_source_args(sources: list[str]) -> list[str | os.PathLike]:
+    args: list[str | os.PathLike] = []
+    for s in sources:
+        path = PROJECT_ROOT / s
+        if path.suffix == '.spu':
+            args += ['-x', 'assembler-with-cpp', path, '-x', 'none']
+        else:
+            args.append(path)
+    return args
+
+
 def build_spu_bench(name: str, sources: list[str], build_define: list[str]) -> Path:
     info(f'SPU build: {name} ({len(sources)} source{"s" if len(sources)!=1 else ""})')
     out_elf = SPU_ELF_DIR / f'{name}.elf'
@@ -196,7 +226,7 @@ def build_spu_bench(name: str, sources: list[str], build_define: list[str]) -> P
         f'-I{SHARED_SPU}',
         *spu_includes,
         '-o', out_elf,
-        *[PROJECT_ROOT / s for s in sources],
+        *spu_source_args(sources),
         *extra_libs,
     ]
     run(cmd)
@@ -221,8 +251,7 @@ def embed_spu_elf(name: str, elf_path: Path) -> Path:
 
     # dump symbols for visibility, matching old build.bat output
     try:
-        result = subprocess.run([str(PPU_NM), str(embed_output)],
-                                capture_output=True, text=True, check=True)
+        result = subprocess.run([str(PPU_NM), str(embed_output)], capture_output=True, text=True, check=True)
         for line in result.stdout.splitlines():
             print(f'    {line}')
     except (subprocess.CalledProcessError, FileNotFoundError):
@@ -240,7 +269,68 @@ def build_all_spu(build_define: list[str]) -> dict[str, Path]:
     return embedded
 
 
-def link_ppu(variant: str, embedded_objs: dict[str, Path]) -> Path:
+SHADER_DIR = lambda: BUILD_DIR / 'shaders'
+
+
+def build_cg_shader(src: str) -> Path:
+    src_path = PROJECT_ROOT / src
+    stem = src_path.stem
+    if stem.endswith('_vp'):
+        profile, ext = 'sce_vp_rsx', '.vpo'
+    elif stem.endswith('_fp'):
+        profile, ext = 'sce_fp_rsx', '.fpo'
+    else:
+        fail(f'Cg source {src} must end in _vp.cg or _fp.cg')
+    out_dir = SHADER_DIR()
+    ensure_dir(out_dir)
+    out_bin = out_dir / f'{stem}{ext}'
+    info(f'CG compile: {stem}{ext}')
+    run([SCE_CGC, '-profile', profile, '-O3', '-o', out_bin, src_path])
+    return out_bin
+
+
+def embed_cg_shader(bench_name: str, bin_path: Path) -> Path:
+    info(f'EMBED CG: {bin_path.name}')
+    embed_input = OBJ_DIR / bin_path.name
+    embed_output = OBJ_DIR / f'{bin_path.stem}_{bin_path.suffix.lstrip(".")}.ppu.o'
+    shutil.copyfile(bin_path, embed_input)
+
+    cmd: list[str | os.PathLike] = [
+        PPU_OBJCOPY,
+        '-I', 'binary',
+        '-O', 'elf64-powerpc-celloslv2',
+        '-B', 'powerpc:common64',
+        embed_input.name,
+        embed_output.name,
+    ]
+    run(cmd, cwd=OBJ_DIR)
+
+    try:
+        result = subprocess.run([str(PPU_NM), str(embed_output)], capture_output=True, text=True, check=True)
+        for line in result.stdout.splitlines():
+            print(f'    {line}')
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+
+    embed_input.unlink(missing_ok=True)
+    return embed_output
+
+
+def build_all_cg() -> dict[str, list[Path]]:
+    if not SCE_CGC.exists():
+        warn(f'sce-cgc not found at {SCE_CGC}; skipping shader builds')
+        return {}
+    embedded: dict[str, list[Path]] = {}
+    for bench_name, sources in CG_SHADERS.items():
+        outs = []
+        for src in sources:
+            bin_path = build_cg_shader(src)
+            outs.append(embed_cg_shader(bench_name, bin_path))
+        embedded[bench_name] = outs
+    return embedded
+
+
+def link_ppu(variant: str, embedded_objs: dict[str, Path], cg_objs: dict[str, list[Path]] | None = None) -> Path:
     if variant == 'decr':
         out_name = 'cellmark_decr.elf'
         build_define = ['-DCELLMARK_DECR=1']
@@ -251,8 +341,13 @@ def link_ppu(variant: str, embedded_objs: dict[str, Path]) -> Path:
         libs = PPU_LIBS_RETAIL
     out_elf = BUILD_DIR / out_name
 
-    bench_includes = [f'-I{BENCHES_DIR / d.name}'
+    bench_includes = [f'-I{BENCHES_DIR / d.name}' 
                       for d in sorted(BENCHES_DIR.iterdir()) if d.is_dir()]
+
+    cg_link_objs: list[Path] = []
+    if cg_objs:
+        for objs in cg_objs.values():
+            cg_link_objs.extend(objs)
 
     info(f'PPU link: {out_name}')
     cmd: list[str | os.PathLike] = [
@@ -266,6 +361,7 @@ def link_ppu(variant: str, embedded_objs: dict[str, Path]) -> Path:
         '-o', out_elf,
         *[PROJECT_ROOT / s for s in PPU_SOURCES],
         *embedded_objs.values(),
+        *cg_link_objs,
         DBGFONT_LIB,
         *libs,
     ]
@@ -459,12 +555,26 @@ def cmd_build(variant: str, only: str | None = None, decr_debug: bool = False) -
         embedded = {n: OBJ_DIR / f'spu_{n}.ppu.o' for n in SPU_BENCHES}
         for p in embedded.values():
             if not p.exists():
-                fail(f'PPU-only build requested but {p} is missing; '
+                fail(f'ppu only build requested but {p} is missing; '
                      f'run a full build first')
+        cg_embedded: dict[str, list[Path]] = {}
+        for bench_name, sources in CG_SHADERS.items():
+            objs = []
+            for src in sources:
+                stem = Path(src).stem
+                ext = '.vpo' if stem.endswith('_vp') else '.fpo'
+                objs.append(OBJ_DIR / f'{stem}_{ext.lstrip(".")}.ppu.o')
+            cg_embedded[bench_name] = objs
+        for objs in cg_embedded.values():
+            for p in objs:
+                if not p.exists():
+                    fail(f'ppu only build requested but {p} is missing; '
+                         f'run a full build first')
     else:
         embedded = build_all_spu(build_define)
+        cg_embedded = build_all_cg()
 
-    elf = link_ppu(variant, embedded)
+    elf = link_ppu(variant, embedded, cg_embedded)
 
     if variant == 'decr' and decr_debug:
         signer = os.environ.get('CELLMARK_DECR_SIGNER', 'truesigner').lower()

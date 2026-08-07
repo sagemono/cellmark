@@ -62,6 +62,7 @@ typedef struct {
 
 #ifndef __SPU__
 int  mandelbrot_init(uint64_t tb_freq);
+void mandelbrot_set_autopilot(int on);
 void mandelbrot_tick(uint64_t tb_freq);
 void mandelbrot_render(double elapsed);
 void mandelbrot_input(uint16_t btns1, uint16_t btns2);

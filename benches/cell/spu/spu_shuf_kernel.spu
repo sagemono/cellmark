@@ -1,5 +1,5 @@
 /*
- * spu_shuf_kernel.S  odd pipeline shuffle/permute stress loop
+ * spu_shuf_kernel.spu odd pipeline shuffle/permute stress loop
  *
  * shufb is odd pipeline, 4-cycle latency, operates on all 16 bytes.
  * 5 chains to hide the 4-cycle latency with zero stalls. 64x unrolled.
@@ -75,8 +75,27 @@ spu_stress_shuf_kernel:
 
         .balign 128
 .Lshuf_loop:
+        // first group's lead nop carries the loop decrementt
+        ai      $40, $40, -1
+        shufb   $2, $2, $3, $70
+        nop
+        shufb   $3, $3, $4, $71
+        nop
+        shufb   $4, $4, $5, $72
+        nop
+        shufb   $5, $5, $6, $73
+        nop
+        shufb   $6, $6, $2, $74
+        nop
+        rotqbi  $10, $10, $62
+        nop
+        rotqbi  $11, $11, $62
+        nop
+        shlqbi  $12, $12, $62
+        nop
+        shlqbi  $13, $13, $62
 
-.rept 64
+.rept 49
         /* 5x shuffle chains (odd pipe)
          * shufb $6 reads $2 exactly 4 cycles after $2 was written = no stall */
         nop
@@ -103,7 +122,32 @@ spu_stress_shuf_kernel:
         shlqbi  $13, $13, $62
 .endr
 
-        ai      $40, $40, -1
+        /* branch hint, 253 insns ahead of the brnz */
+        nop
+        hbrr    .Lshuf_branch, .Lshuf_loop
+
+.rept 14
+        nop
+        shufb   $2, $2, $3, $70
+        nop
+        shufb   $3, $3, $4, $71
+        nop
+        shufb   $4, $4, $5, $72
+        nop
+        shufb   $5, $5, $6, $73
+        nop
+        shufb   $6, $6, $2, $74
+        nop
+        rotqbi  $10, $10, $62
+        nop
+        rotqbi  $11, $11, $62
+        nop
+        shlqbi  $12, $12, $62
+        nop
+        shlqbi  $13, $13, $62
+.endr
+
+.Lshuf_branch:
         brnz    $40, .Lshuf_loop
 
         /* reduce */

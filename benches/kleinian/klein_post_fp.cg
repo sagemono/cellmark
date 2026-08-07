@@ -1,0 +1,55 @@
+// parts of this benchmark are derrived of others' work, see LICENSE under this directory
+// https://github.com/mschilder123/boxplorer2
+
+void main(
+    float2 uv : TEXCOORD0,
+
+    uniform sampler2D colorMap : TEXUNIT0,
+    uniform sampler2D depthMap : TEXUNIT1,
+    uniform float4 texel,      // x = 1/w, y = 1/h of the source
+    uniform float4 dof,        // x = focus dist, y = strength, z = enable, w = max radius (texels)
+
+    out float4 oColor : COLOR)
+{
+    float2 tc = float2(0.5 + 0.5 * uv.x, 0.5 - 0.5 * uv.y);
+    float3 lw = float3(0.299, 0.587, 0.114);
+
+    float3 rgbNW = tex2D(colorMap, tc + float2(-texel.x, -texel.y)).rgb;
+    float3 rgbNE = tex2D(colorMap, tc + float2( texel.x, -texel.y)).rgb;
+    float3 rgbSW = tex2D(colorMap, tc + float2(-texel.x,  texel.y)).rgb;
+    float3 rgbSE = tex2D(colorMap, tc + float2( texel.x,  texel.y)).rgb;
+    float3 rgbM  = tex2D(colorMap, tc).rgb;
+    float lNW = dot(rgbNW, lw), lNE = dot(rgbNE, lw);
+    float lSW = dot(rgbSW, lw), lSE = dot(rgbSE, lw);
+    float lM  = dot(rgbM,  lw);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+
+    float2 dir;
+    dir.x = -((lNW + lNE) - (lSW + lSE));
+    dir.y =  ((lNW + lSW) - (lNE + lSE));
+    float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, float2(-8.0, -8.0), float2(8.0, 8.0)) * texel.xy;
+
+    float3 rgbA = 0.5 * (tex2D(colorMap, tc + dir * (1.0 / 3.0 - 0.5)).rgb + tex2D(colorMap, tc + dir * (2.0 / 3.0 - 0.5)).rgb);
+    float3 rgbB = rgbA * 0.5 + 0.25 * (tex2D(colorMap, tc + dir * -0.5).rgb + tex2D(colorMap, tc + dir *  0.5).rgb);
+    float lB = dot(rgbB, lw);
+    float3 fxaa = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+
+    float depth = tex2D(depthMap, tc).x;
+    float coc = dof.z * clamp(dof.y * abs(depth - dof.x) / max(depth, 0.05), 0.0, dof.w);
+    float2 r = coc * texel.xy;
+    float3 blur = fxaa;
+    blur += tex2D(colorMap, tc + float2( 1.0,   0.0)   * r).rgb;
+    blur += tex2D(colorMap, tc + float2(-1.0,   0.0)   * r).rgb;
+    blur += tex2D(colorMap, tc + float2( 0.5,   0.866) * r).rgb;
+    blur += tex2D(colorMap, tc + float2(-0.5,   0.866) * r).rgb;
+    blur += tex2D(colorMap, tc + float2( 0.5,  -0.866) * r).rgb;
+    blur += tex2D(colorMap, tc + float2(-0.5,  -0.866) * r).rgb;
+    blur += tex2D(colorMap, tc + float2( 0.0,   0.433) * r).rgb;
+    blur += tex2D(colorMap, tc + float2( 0.0,  -0.433) * r).rgb;
+    blur *= (1.0 / 9.0);
+
+    oColor = float4(lerp(fxaa, blur, saturate(coc)), 1.0);
+}

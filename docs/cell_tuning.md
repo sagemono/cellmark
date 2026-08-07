@@ -19,25 +19,31 @@ Companion documents carry deeper investigation notes for individual subsystems: 
 
 - **Hot-spot reader-count sweep**: saturation reached at **N=1 (23.58 GB/s = 92% of LS port)**. Adding readers does not increase aggregate; it divides the same pool. [§3.3](#33-reader-count-sweep---saturation-at-n1)
 
+- **EIB saturation via topology discovery**: sweeping all 15 SPE pair-matchings finds **137.9 GB/s aggregate = 90% of the 6-SPE port-bound ceiling (153.6 GB/s)** - a **+24%** jump over the fixed logical pairing, from placement alone. The matching spread (70.9 to 137.9, a 2x range) proves lv2's logical->physical SPE mapping is stable and that ring placement, which the hypervisor hides, dominates fabric throughput. The 204.8/307.2 GB/s marketing figures are arithmetically unreachable with 6 SPE ports. [§3.5](#35-saturation-the-matching-sweep)
+
 - **NxN matrix resolves the SPE physical layout**: logical SPE IDs 0–5 sit on the EIB ring in *numerical order* - CW goes 0->1->2->3->4->5, CCW the reverse. First published confirmation of the PS3's logical-to-physical SPE mapping on the EIB. [§3.4](#34-nxn-matrix---physical-topology)
 
-- **Atomic-cache ping-pong (2-SPE `getllar`/`putllc`)**: **150 ns per line bounce, 6.65M rounds/sec**. Comparable to inter-core cache ping-pong on modern x86 (~50–100 ns) at much newer silicon / higher clock. [§3.5](#35-atomic-cache-fabric)
+- **Atomic-cache ping-pong (2-SPE `getllar`/`putllc`)**: **150 ns per line bounce, 6.65M rounds/sec**. Comparable to inter-core cache ping-pong on modern x86 (~50–100 ns) at much newer silicon / higher clock. [§3.6](#36-atomic-cache-fabric)
 
-- **Mailbox PPE<->SPE round-trip**: **11.6 μs per round-trip, 5.8 μs one-way**. **~40x slower than the atomic-cache fabric** - mailbox is for occasional control events, not hot-loop signaling. [§3.6](#36-mailbox--event-queue)
+- **Mailbox PPE<->SPE round-trip**: **11.6 μs per round-trip, 5.8 μs one-way**. **~40x slower than the atomic-cache fabric** - mailbox is for occasional control events, not hot-loop signaling. [§3.7](#37-mailbox--event-queue)
 
-- **PPE scalar FPU**: **4.93 GFLOPS** double-precision `fmadd` (77% of 6.4 GFLOPS peak; single FPU pipe, 7-cyc latency, 8 chains). [§1.1.2](#112-fp-scalar-fma-double)
+- **PPE scalar FPU**: **5.40 GFLOPS** double-precision `fmadd` (84% of 6.4 GFLOPS peak; single FPU pipe, 10-cyc latency, 12 chains - the 4.93/8-chain figure published earlier was chain-starved). [§1.1.2](#112-fp-scalar-fma-double)
 
 - **PPE FXU integer**: **3.00 GOPS** uint64 `add` (94% of 3.2 GOPS peak; single FXU pipe). **The PPE has one FXU, not two** - CBE-PH §3.1 rules out intra-unit dual-issue. [§1.1.3](#113-fxu-integer-add)
 
+- **PPE store path**: `stvx` 11.4-14.4 GB/s to L2, `dcbz128` fill 16.3, scalar `std` 9.6, L2-miss (RWITM) stores 5.0 - and **L1-resident stores are ~25% slower than L1-missing ones** (10.9 vs 13+): the write-through L1D means a store hit updates both caches while a miss skips L1. Stream stores to *cold-in-L1* buffers. Only rows where Sony's table beats cellmark (stores have no chain-depth for their kernel to lose on). See ppe_tuning §8.8.
+
+- **Page size is a non-factor on the PPE**: 8 MB chase and stream measure identically on 64 K and 1 M pages (125.0 vs 125.1 ns/hop; 5.42 vs 5.39 GB/s) - translation is fully hidden under XDR latency. lv2 gives static data 64 K pages, which also makes L2-set and XDR-bank mapping boot-invariant (eliminating page placement as the read-BW scatter cause). **PPU-from-XDR streaming: ~5.4 GB/s** with dcbt - a quarter of one SPE's MFC rate, the Cell thesis in one number. ppe_tuning §8.10.
+
 - **SPE branch hint (`hbrr`) effectiveness**: **17 cyc/iter hinted, 30 cyc/iter unhinted, 13 cyc mispredict penalty, 1.71x speedup** on a tight 12-cycle backward loop. [§2.2](#22-branch-hint-hbrr-effectiveness)
 
-- **PPE SMT scaling (TH0 + TH1)**: **1.30x aggregate**. Counter-intuitively, **same-unit (FPU+FPU) ties cross-unit (FPU+FXU)** - both score 1.30x. Same-unit hits **6.10 GFLOPS = 95% of FPU peak**. Cell PPE dispatch is single-issue per cycle across threads - POWER5/x86 SMT intuition doesn't apply. [§1.3](#13-smt-scaling-th0--th1)
+- **PPE SMT scaling (TH0 + TH1)**: **1.18x aggregate** against properly-chained solo baselines (the 1.30x published earlier was measured against under-chained kernels - SMT reclaims latency holes, and better single-thread code leaves it less to reclaim). Aggregate is unchanged at ~6.07 GFLOPS = 95% of FPU peak. [§1.3](#13-smt-scaling-th0--th1)
 
-- **Real-workload scoring**: stock 3.2 GHz PS3 baselines = score 100. **Pi BBP** (DP scalar number theory, hostile to SPE): 40 digits/sec at N=10000, 1.2% of DP peak. **FFT** (SIMD batched 4-lane radix-2 SP, FFTC-style inner butterfly): 185 Mpoints/sec, 6% of SP-FMA peak. Composite = geometric mean. [§5](#part-5-real-workload-benchmarks)
+- **Real-workload scoring**: stock 3.2 GHz PS3 baselines = score 100. **Pi BBP** (DP scalar number theory, hostile to SPE): 321 digits/sec at N=10000 (~10% of DP peak once the libgcc soft-float calls are replaced with native DP sequences). **FFT** (SIMD batched 4-lane radix-4 SP, 5 passes, twiddle-free first pass, pre-splatted N-entry tables): 725.7 Mpoints/sec, ~24% of SP-FMA peak. **N-body**: 3978 Mpairs/sec, ~49% of SP-FMA peak. Composite = geometric mean. [§5](#part-5-real-workload-benchmarks)
 
 - **DMA chunk-size sweep (256B -> 16 KB)**: no knee. All chunk sizes hit ~22 GB/s aggregate. MFC issue rate is not the bottleneck. [§2.3.1](#231-chunk-size-sweep-negative-result)
 
-- **XDR<->LS aggregate DMA**: GET 22.83 GB/s, PUT 22.13 GB/s on stock 3.2 GHz. PMU shows the SPE kernel is **90% TAGW-bound** - DMA-latency-limited, not bandwidth-limited from the SPE side. [§4.1](#41-aggregate-xdr-ls-bandwidth)
+- **XDR<->LS aggregate DMA**: GET 22.87 GB/s, PUT 22.15 GB/s on stock 3.2 GHz = **89%/87% of the 25.6 GB/s XDR pin rate**. The full path is instrumented: SPE 90% TAGW-bound, MFC queue never full (CH21=0), EIB all-4-rings-busy only ~4%, **MIC XDR command queues never full in either direction** - every buffer has headroom, the DRAM device itself (refresh/turnaround) is the governor. [§2.3.4](#234-the-chip-side-view-nothing-between-the-spe-and-the-dram-pins-is-full)
 
 - **SP FMA SPU compute**: 88% dual-issue rate sustained. **DP FMA**: `DUAL=17` absolute but `PIPE0=PIPE1=36M` - direct PMU evidence that DFMA's 6-cyc even-pipe stall puts the two pipes out of phase. First time measured on retail/DECR PS3 silicon. [§2.1](#21-compute-pipelines--dual-issue)
 
@@ -97,6 +103,8 @@ pmu_end_and_read(&result);
 
 **libperf hardware limits**: 4 32-bit counters per pass, at most 2 signal groups simultaneously. To cover more events the profiles are *rotated* every ~3 seconds wall-clock, each profile keeping its own rolling history. This is the same pattern game studios used internally with SN Tuner.
 
+**Illegal group combinations**: not every pair of groups is legal even within the 2-group limit. **No more than one L2 group can connect to the Performance Monitor at a time** (Performance Monitor Overview ch 5.1) - mixing L2 group A (signals 0x0bxx) with group B (0x0cxx) fails with `CELL_PERF_ERROR_INVALID_PARAMETER` (0x80520005), which is also the error you get for any other illegal pairing. The group is the high byte of the signal constant; design 4-event profiles as 2+2 across two *different* islands (e.g. EIB 0x1c + MIC 0x33) or 4 from a single group.
+
 **SPU PMU gotcha**: `pmu_begin_spu` must populate **both** `spuTraceTarget[0]` and `[1]` even when only one is used; libperf returns EINVAL if either slot is left at default `type=0, threadId=0`. Use thread IDs from `sys_spu_thread_initialize`, not `LOGICAL_ID` - the latter fails with EINVAL on DECR (libperf can't infer group context in NO_TRACE_MODE).
 
 **COUNTER32 slot mapping**: in NO_TRACE_MODE, `counter32[i]` reads from `signal[i]` (slots 0,1,2,3), **not** from `signal[i*2]` (slots 0,2,4,6) as a cascade theory would suggest. Empirically verified by swapping events and watching which slots came back zero. Not documented in the SDK headers available.
@@ -116,24 +124,24 @@ The optimization cheatsheet. Each bullet points to the section that proves it.
 **PPE compute** - [§1](#part-1-ppe-powerpc-element)
 - The PPE has **one of each** execution unit (FXU, FPU, VSU, LSU, BXU). Dual-issue is *inter-unit*, never two of the same. [§1.1.4](#114-the-ppe-has-one-fxu-surprise)
 - Use **8+ independent FMA chains** to hide the 7-cycle FPU latency. With fewer chains, throughput drops linearly. [§1.1.2](#112-fp-scalar-fma-double)
-- VMX FMA caps at ~47% of nominal peak on this platform (lv2 overhead); scalar FPU hits 77%, FXU hits 94%. Wider units have worse efficiency ceilings on this silicon. [§1.1.5](#115-per-cycle-issue-summary)
+- **Use one independent chain per cycle of instruction latency.** `vmaddfp` is 12 cycles, `fmadd` 10, `add` 2 (PPE-UM tables 10-1/10-2). Under-chaining caps issue rate proportionally: 6 VMX chains = 50% of peak, and that cap looks exactly like an "SMT ceiling" if you don't check the latency. VMX FMA 77%, scalar FPU 84%, FXU 94% once correctly chained. [§1.1.5](#115-per-cycle-issue-summary)
 - For SMT: put **identical work on both threads**, not different work. Cross-unit doesn't double; same-unit hits 95% of unit peak. [§1.3](#13-smt-scaling-th0--th1)
 
 **PPE cache** - [§1.2](#12-cache-hierarchy)
-- L1 latency is 4 cyc when you use pointer-chase (`p = *(void**)p`), ~12 cyc when you use indexed addressing, gcc emits a 5-insn formation otherwise. [§1.2.2](#122-latency)
+- L1 pointer-chase latency floor is **5 cycles** (dependent load-to-load, PPE-UM table 10-1; the 2-cycle load latency applies only to non-load consumers), ~12 cyc with indexed addressing, where gcc emits a 5-insn address formation. [§1.2.2](#122-latency)
 - `dcbt 0, base+512` (4 lines ahead) covers the ~36-cyc L2 hit latency for streaming reads. **`vec_dst()` is a no-op on Cell** per IBM tip 5, `dcbt` is the only effective prefetch primitive.
 
 **SPE compute** - [§2](#part-2-spe-synergistic-processing-element)
 - **SP FMA sustains 88% dual-issue.** Even pipe + odd pipe in lockstep is the goal; unrolled FMA + branch hits this. [§2.1.1](#211-sp-fma---88-dual-issue)
 - **DP FMA cannot dual-issue with itself.** The 6-cyc even-pipe stall forces even and odd pipes out of phase. Interleave with SP/branch work if you need both pipes active during DP loops. [§2.1.2](#212-dp-fma---out-of-phase-pipes)
-- **`hbrr` every backward branch in tight loops.** 1.71x speedup on a 12-cyc body; 3.6x on a 5-cyc body. Penalty for unhinted = 13 cyc full flush. Even hinted, taken branches cost ~5 cyc fetch redirect. [§2.2](#22-branch-hint-hbrr-effectiveness)
+- **`hbrr` every backward branch in tight loops.** 1.71x speedup on a 12-cyc body; 3.6x on a 5-cyc body. Penalty for unhinted = 13 cyc full flush. A correctly hinted branch is zero-delay (manual §3.1.2.2) *if* the hint sits outside the 8-32-insn stallable window; in-loop hints closer than that pay ~5 cyc of hint-stall per iteration. [§2.2](#22-branch-hint-hbrr-effectiveness)
 - **2-deep double-buffer DMA is sufficient.** Deeper queues don't help, XDR is the bottleneck. [§2.3.2](#232-queue-depth-negative-result)
 
 **EIB / inter-SPE** - [§3](#part-3-eib-element-interconnect-bus)
 - A single SPE can extract ~23.6 GB/s from another's LS port (92% of ceiling). **Many-to-one gather doesn't increase aggregate**, it just splits the same pool. [§3.3](#33-reader-count-sweep---saturation-at-n1)
 - Logical SPE IDs map to **adjacent physical ring positions**. Producer -> `(src + 1) mod 6` is the cheapest CW neighbor. The opposite SPE (`(src + 3) mod 6`) is most expensive, the arbiter splits routing. [§3.4](#34-nxn-matrix---physical-topology)
-- **Use atomic cache (`getllar`/`putllc`) for hot SPE<->SPE signaling.** 150 ns/bounce. Locks, atomic counters, work-queue heads. [§3.5](#35-atomic-cache-fabric)
-- **Don't use mailbox for hot signaling.** 11.6 μs/round-trip, lv2-syscall-dominated. Use only for setup, error events, low-frequency control. [§3.6](#36-mailbox--event-queue)
+- **Use atomic cache (`getllar`/`putllc`) for hot SPE<->SPE signaling.** 150 ns/bounce. Locks, atomic counters, work-queue heads. [§3.6](#36-atomic-cache-fabric)
+- **Don't use mailbox for hot signaling.** 11.6 μs/round-trip, lv2-syscall-dominated. Use only for setup, error events, low-frequency control. [§3.7](#37-mailbox--event-queue)
 - PPE<->SPE bootstrap: mailbox is fine (latency irrelevant once). PPE -> SPE periodic poke: signal notification or polled-flag DMA. SPE <-> SPE coordination: atomic cache always wins.
 
 **XDR memory** - [§4](#part-4-xdr-memory)
@@ -152,13 +160,13 @@ The optimization cheatsheet. Each bullet points to the section that proves it.
 
 | Metric | Value |
 |---|---|
-| Measured | **~12 GFLOPS** |
+| Measured | **19.66 GFLOPS** (6-chain kernel: 12.34) |
 | Peak | 25.6 GFLOPS |
-| Efficiency | **47%** |
+| Efficiency | **77%** |
 
-The 53% gap is the **platform ceiling**, not the code. On lv2/Game OS, single-thread VMX FMA on the PPE caps near 50% of the documented peak regardless of how clean the kernel is. Disassembly shows no microcoded ops, no rc=1 forms, no spills. ProDG analysis suggests VSU result-port conflicts with the FPU that don't appear in IBM's nominal numbers.
+**The old 47% figure was our kernel, not the platform.** `vmaddfp` has 12-cycle latency at 1/cycle throughput, so the original 6 chains could fill at most half the issue slots - a self-inflicted 50% cap that coincidentally resembled an SMT dispatch split. 12 chains (one per cycle of latency) measure 19.66 GFLOPS with no other change. See [`ppe_tuning.md` §8](ppe_tuning.md) for the full retraction.
 
-This 47% ceiling is part of why Cell intentionally pushes vectorised work to the SPEs: 6 SPEs hit ~150 GFLOPS SP combined, > 12x the PPE-VMX ceiling.
+The remaining 23% is dispatch alternation against whatever the sibling hardware thread is running, plus loop overhead. 6 SPEs still hit ~141 GFLOPS SP combined, ~7x the corrected PPE-VMX number, so the "vectorise on the SPUs" guidance stands - just not by the margin previously claimed.
 
 ### 1.1.2 FP Scalar FMA (double)
 
@@ -199,13 +207,13 @@ In contrast, the PPC970 had two integer units that could dual-issue two adds per
 
 ### 1.1.5 Per-cycle issue summary
 
-| Bench | Op type | Peak per cycle | Measured |
-|---|---|---|---|
-| VMX FMA | 1 vmaddfp (4 SP lanes x 2 ops) | 8 FLOPS | ~3.75 (47%) |
-| FP Scalar FMA | 1 fmadd x 2 ops | 2 FLOPS | 1.54 (77%) |
-| FXU Add | 1 add | 1 op | 0.94 (94%) |
+| Bench | Op type | Latency (PPE-UM) | Chains | Peak per cycle | Measured |
+|---|---|---|---|---|---|
+| VMX FMA | 1 vmaddfp (4 SP lanes x 2 ops) | 12 cyc | 12 | 8 FLOPS | 6.15 (77%) |
+| FP Scalar FMA | 1 fmadd x 2 ops | 10 cyc | 12 | 2 FLOPS | 1.68 (84%) |
+| FXU Add | 1 add | 2 cyc | 8 | 1 op | 0.95 (94%) |
 
-The wider the unit, the worse the efficiency ceiling on this silicon. FXU at 94% saturates a simple in-order add stream with full dependency-chain unrolling. Scalar FP at 77% is limited by latency-hiding chain count. VMX at 47% is the platform ceiling.
+Efficiency tracks how well the chain count covers the unit's latency, not the width of the unit. The FXU needs only 2 chains to saturate and gets 8, hence 94%. VMX needs 12 and originally had 6 - which is precisely why it measured 47% and was misread as a platform ceiling.
 
 ## 1.2 Cache hierarchy
 
@@ -253,12 +261,19 @@ The PPE is 2-way SMT. Conventional intuition from POWER5 / x86 SMT designs: **cr
 
 The Cell PPE breaks this intuition. Two sub-tests were run back-to-back on the same SPU-idle PPU bench page, with a persistent worker PPU thread at priority 100 (matching the master's elevated priority) that sleeps on `sys_timer_usleep(50)` while idle so the inline solo baselines run on a truly empty TH1:
 
-| Pair | Aggregate | Scaling vs solo |
-|------|-----------|-----------------|
-| **Same-unit** (FPU + FPU) | 6.10 GFLOPS | 1.30x |
-| **Cross-unit** (FPU + FXU) | 3.55 GFLOPS + 1.54 GOPS | 1.30x |
+| Pair | Aggregate | Scaling vs solo (v2.0, 8 chains) | Scaling (v2.2, 12 chains) |
+|------|-----------|-----------------|-----------------|
+| **Same-unit** (FPU + FPU) | 6.07 GFLOPS | 1.30x | **1.19x** |
+| **Cross-unit** (FPU + FXU) | 3.28 GFLOPS + 1.55 GOPS | 1.30x | **1.19x** |
 
-Single-thread baselines on the same kernels (taken inline, worker asleep): FP scalar 4.69 GFLOPS, FXU 3.00 GOPS.
+> **v2.2 correction.** These scaling factors were inflated by the same
+> under-chaining that produced the retracted VMX ceiling. The *aggregate*
+> barely moved (6.10 -> 6.07 GFLOPS) but the solo baseline rose from 4.69 to
+> ~5.1 once the scalar kernel carried 12 chains instead of 8, so the measured
+> SMT benefit fell from 1.30x to **1.19x**. The mechanism is the point: SMT was
+> filling latency holes our own kernel left open. Fix the chains and there is
+> less for the second thread to reclaim. Same-unit and cross-unit still tie,
+> which remains the genuinely counter-intuitive part.
 
 ### Why same-unit wins
 
@@ -280,9 +295,12 @@ Single-thread FP scalar only hits 4.69 GFLOPS (73% of peak) because one thread a
 
 ### Implications
 
-- **SMT on Cell PPE caps at ~1.3x total throughput**, not 1.8–2x, for any practical workload. The published "two-way SMT" capability is technically real but the silicon dispatch policy throws away most of the benefit you'd get on other SMT designs.
+- **SMT on Cell PPE caps at ~1.2x total throughput** (v2.2 re-measurement; 1.3x when measured against under-chained kernels), not 1.8–2x. The published "two-way SMT" capability is technically real but the silicon dispatch policy throws away most of the benefit you'd get on other SMT designs - and the better your single-thread code is, the less SMT has left to recover.
+
 - **Same-unit pairing is not a penalty** here, it can be a *win* when the bottleneck is the unit's latency hiding rather than its throughput. Counter-intuitively, the right way to use PPE SMT for compute is to put the same kind of work on both threads.
+
 - **Cross-unit SMT does not double throughput**. The 50/50 dispatch alternation means each thread runs at ~half its solo rate, summed back to ~the same aggregate as one fully-dispatched thread.
+
 - Cinebench-style aggregate scoring should use **single-thread numbers** for PPE compute (or apply a flat ~1.3x SMT factor); modelling cross- vs same-unit separately is not warranted on this silicon.
 
 ## 1.4 PPE PMU profile
@@ -344,6 +362,8 @@ This is the architectural fingerprint of DFMA's 6-cycle even-pipe stall (SPU-ISA
 
 The IBM Cell SDK docs warn DP FMA can't dual-issue with itself, but I'm not aware of any prior published PMU measurement showing it directly on retail PS3 hardware. This is a genuinely new datapoint.
 
+**v2.2 addendum**: the 79%-of-peak ceiling itself turned out to be the kernel's `lnop` fillers, not the silicon - in-order issue means an lnop after a dfma buys nothing during the stall but still costs an issue slot, stretching the cadence from 7 to ~9 cycles. With back-to-back dfmas the kernel measures **10.06 GFLOPS = 91.7% of peak** at the documented cadence. The out-of-phase pipe finding above is unaffected. See [`spu_tuning.md` §8.2](spu_tuning.md).
+
 ## 2.2 Branch hint (`hbrr`) effectiveness
 
 The SPU has no dynamic branch predictor, the default static prediction is **predict-not-taken**. Every taken backward branch in a loop is therefore a mispredict unless the program inserts an `hbrr` (hint branch relative) instruction at least 8 cycles before the branch, telling the fetch unit which target to load.
@@ -376,9 +396,9 @@ One SPE runs two back-to-back kernels measured with the SPU decrementer. Both ke
 
 ### Interpretation
 
-The 13-cycle mispredict penalty is in the expected range for an 18-stage SPU pipeline that resolves branches near the back of the pipe but not at the very end. CBE-PH quotes "18–20 cycles" as the worst case; the 13 reflects partial overlap of body fetch with the mispredict resolution.
+The 13-cycle mispredict penalty is in the expected range for an 18-stage SPU pipeline that resolves branches near the back of the pipe but not at the very end. The SPE Users Manual (§3.1.2.6) specifies the flush-and-refetch penalty as exactly **17 or 18 cycles from branch resolution**, depending on the halfline of the fetched address; the measured 30 − 17 = 13 delta reflects the part of that flush not overlapped with the loop body.
 
-**Hinted ≠ free.** Even with a correct hint, taken branches cost ~5 cycles of fetch redirect. The hint converts the *full flush* (13-cycle penalty) into a *partial redirect* (no penalty visible in the measured 17 − 12 = 5 cyc residual overhead). The cost of the branch is non-zero either way - it's just much smaller with a hint.
+**The ~5-cycle hinted residual is hint-stall, not an intrinsic redirect cost.** Per the manual (§3.1.2.2), a *correctly hinted* branch has **zero-cycle delay** - but only when the branch target buffer is already loaded when the branch reaches issue. This kernel re-executes `hbrr` inside the loop with the branch just 12 instructions ahead, inside the manual's 8-32-instruction "stallable" window, so every iteration the branch waits in the pipeline for the hint fetch to complete (hint stall). That wait is the measured 17 − 12 = 5 cycles. A hint hoisted *outside* the loop (the BTB persists across iterations until replaced or `sync`) shows the documented zero-delay steady state - which is exactly how the v2.2 compute kernels behave: their in-body `hbrr`s sit 250+ instructions ahead of the branch, far beyond the stallable window, so the BTB reload completes in the shadow of the body. The bench deliberately measures the per-iteration re-hint pattern, since that is what compilers emit for generic loops.
 
 ### Speedup depends on body size
 
@@ -397,7 +417,7 @@ The same 13-cycle absolute penalty becomes a smaller *relative* overhead as the 
 
 Most SPU compute kernels - FMA loops, vector blends and DMA pipelines have loop counters and backward branches. Without `hbrr`, every iteration pays the 13-cycle penalty; with `hbrr`, the penalty drops to ~5 cycles. The PPE has dynamic branch prediction (PowerPC branch predictor) so it doesn't need an `hbrr` equivalent. The SPU's hint-based scheme is a die-area tradeoff: the SPU saves the predictor's storage and logic, and pushes the responsibility onto the compiler.
 
-cellmark's existing SPU kernels (`spu_fma_kernel.S`, etc.) all use `hbrr` at the top of their main loops, these benchmarks would lose the 1.71x speedup without it.
+cellmark's existing SPU kernels (`spu_fma_kernel.spu`, etc.) all use `hbrr` at the top of their main loops, these benchmarks would lose the 1.71x speedup without it.
 
 ## 2.3 SPE-side DMA
 
@@ -454,13 +474,30 @@ SPU_MON profile on logical SPE 0 of the DMA bench group, 100% reproducible:
 
 `TAGW` = cycles waiting for an MFC tag completion (in-flight DMA to finish). `CH21` = cycles stalled writing to channel 21 (DMA cmd queue when full).
 
-**The kernel is 90–93% DMA-latency-bound, not bandwidth-bound from the SPE side.** With the 2-deep double-buffer (`A` and `B` chunks alternating), the SPE has at most 2 DMAs in flight. The instant one completes,the SPE issues the next and immediately blocks on tag completion. The MFC's 16-deep cmd queue is **never** full (CH21=0), meaning the SPE could issue commands much faster than completions arrive, but won't, because the kernel's structure limits it to 2 outstanding.
+**The kernel is 90–93% DMA-latency-bound, not bandwidth-bound from the SPE side.** With the 2-deep double-buffer (`A` and `B` chunks alternating), the SPE has at most 2 DMAs in flight. The instant one completes, the SPE issues the next and immediately blocks on tag completion. The MFC's 16-deep cmd queue is **never** full (CH21=0), meaning the SPE could issue commands much faster than completions arrive, but won't, because the kernel's structure limits it to 2 outstanding.
 
 The 22 GB/s aggregate is set by: **6 SPEs x in-flight-DMA-count x per-chunk-completion-time**
 
----
+### 2.3.4 The chip side view: nothing between the SPE and the DRAM pins is full
 
-# Part 3: EIB (Element Interconnect Bus)
+The SPU-side PMU says the kernel waits (TAGW 90%) but never queues (CH21=0). The chip-global islands complete the picture - an EIB+MIC profile (ring-occupancy pair from EIB group 0x1c, XDR queue-full pair from MIC group 0x33) taken during the same storm:
+
+| signal | GET | PUT |
+|---|---|---|
+| 2-3 data rings busy | ~96% of cycles | ~10% |
+| all 4 data rings busy | ~4% | ~4% |
+| XDR read cmd queue full | **0 cycles** | **0** |
+| XDR write cmd queue full | **0 cycles** | **0** |
+
+Reading it end to end: the SPEs wait, the MFC queues never fill, the EIB rings are never all busy, and the MIC command queues are **never full in either direction** - yet GET moves 22.87 GB/s = **89% of the 25.6 GB/s XDR pin rate** (PUT 22.15 = 87%). Every queue in the path has headroom because the DRAM device itself is the governor: the missing ~11% is refresh, read/write turnaround and bank management, not a buffer anywhere in the fabric. Sony's own figures (23.6/22.8) sit at the same wall.
+
+One oddity worth recording: at identical throughput, GET holds 2-3 rings busy ~96% of cycles while PUT shows ~10%. A get is MIC-sourced (one bus master streaming to 6 destinations), a put is 6 SPE-sourced masters converging on one destination - the ring-grant accounting sees the former as long continuous tenancies and the latter as short bursts. Occupancy is not throughput; the RING* signals measure tenancy, and only the all-4-busy signal (equal in both directions) tracks actual contention.
+
+### 2.3.5 Never mix DMA latency classes in one MFC queue
+
+Found building the v2.4 inferno burn: an SPE running XDR-bound and LS-bound DMA commands through the same MFC saw its LS-pair transfers collapse from ~23 GB/s to **4.7 GB/s** - each 16 KB partner-LS transfer took ~21 us instead of 0.7. The XDR commands, backed up against MIC pressure, **head-of-line block the fast LS transfers in the shared MFC/SBI pipeline**. Splitting the roles onto different SPEs (2 SPEs XDR-only, 4 SPEs LS-pair-only, identical total pressure) restored the LS traffic to 82.5 GB/s instantly - a causal confirmation, not a correlation.
+
+Program-design rule: an SPE that streams from main memory should not also be your low-latency LS-to-LS communication hop. Put the latency classes on different MFCs.
 
 The EIB is Cell's on-die interconnect, 4 rings (2 CW + 2 CCW), 16B/cyc each at EIB clock = PPE clock / 2. The atomic-cache fabric and mailbox event path run on separate channels off the same physical bus structure.
 
@@ -615,7 +652,9 @@ the same pattern holds:
 - The 2 SPEs at logical distance −1, −2 (mod 6) use the CCW direction-pair.
 - The 1 SPE at logical distance +3 (mod 6, i.e. directly across the ring) is SPL equidistant in both directions, so the arbiter routes roughly half each way.
 
-**This proves the logical SPE IDs 0–5 are the physical positions on the EIB ring, in numerical order.** The CW direction physically traverses the ring as 0->1->2->3->4->5->0; CCW goes 0->5->4->3->2->1->0.
+**This proves the logical SPE IDs 0-5 follow the physical cyclic order on the EIB ring** (up to rotation/reflection - any cyclic-order- preserving mapping produces the same CW/CCW matrix). The CW direction traverses 0->1->2->3->4->5->0; CCW the reverse.
+
+Cyclic **order** is preserved, but the **distances are not uniform** - the physical ring has 12 stops (PPE, MIC, IOIF0/1 and the 8 SPE sites interleaved), so consecutive logical SPEs can be 1 or several physical hops apart. The direction matrix can't see that; the matching sweep can, and does.
 
 ```
                     EIB ring (CW)
@@ -638,9 +677,62 @@ For program design this means:
 - A producer -> consumer flow that targets `(src + 1) mod 6` is the cheapest possible (closest CW neighbor); `(src − 1) mod 6` is the cheapest CCW neighbor.
 - The opposite SPE (`(src + 3) mod 6`) is the most expensive target; the arbiter splits its traffic across both directions, doubling the ring-busy footprint per unit of data.
 
-For master/worker patterns where the master gathers from N workers, placing the master at SPE 0 and workers at 1, 2, 3, 4, 5 means workers at distance ±1 and ±2 cost roughly the same (CW or CCW near-neighbor), but the worker at SPE 3 (distance 3) costs roughly 2x the ring time of the others. The reader-count sweep's RING2<->RING3 partner-flip between N=3 and N=4 (§3.3) now makes sense: at N=3, all readers (SPE 1, 2, 3) sit on the CW arc and one direction-pair suffices; adding SPE 4 and SPE 5 (CCW arc) forces the arbiter to also engage the CCW rings, appearing in PMU as a partner-ring switch.
+For master/worker patterns where the master gathers from N workers, placing the master at SPE 0 and workers at 1, 2, 3, 4, 5 means workers at distance +/-1 and +/-2 cost roughly the same (CW or CCW near-neighbor), but the worker at SPE 3 (distance 3) costs roughly 2x the ring time of the others. The reader-count sweep's RING2<->RING3 partner-flip between N=3 and N=4 (§3.3) now makes sense: at N=3, all readers (SPE 1, 2, 3) sit on the CW arc and one direction-pair suffices; adding SPE 4 and SPE 5 (CCW arc) forces the arbiter to also engage the CCW rings, appearing in PMU as a partner-ring switch.
 
-## 3.5 Atomic-cache fabric
+## 3.5 Saturation - the matching sweep
+
+### The question
+
+The EIB's marketing numbers are 204.8 GB/s "sustained" and 307.2 GB/s "peak". Neither is reachable on PS3 by arithmetic: 204.8 is exactly 8 SPE ports x 25.6 GB/s, and we have 6. The honest 6-SPE ceiling is **port-bound at 153.6 GB/s** (each LS port sinks 25.6 while sourcing 25.6). The pairs bench (§3.1) reached 115 - 74%.
+
+Where's the rest?
+
+### The method: let the floorplan reveal itself
+
+Concurrent EIB transfers share a ring only when their arcs don't overlap, so placement decides everything - and the guest cannot see the placement. Guest SPEs are allocated through lv1's `lv1_construct_logical_spe`, which constructs a *logical* SPE and returns hypervisor-assigned problem-state, local-store and shadow-register mappings; no public lv1 or lv2 interface reports a physical ring position. The abstraction is required by yield harvesting - PS3 ships with one SPE disabled so a die with one defective SPE is still sellable, and which physical site that is varies per die. What the mapping actually does on this hardware is a measurement, not a documented contract: §3.4 shows logical IDs preserve physical *cyclic order*, and the sweep below shows their *spacing* is not uniform. Instead of guessing, `EIB_BENCH_SATURATE` sweeps **all 15 perfect matchings** of the 6 SPEs into 3 bidirectional pairs, plus both directed 6-cycles, ~30 ms each, then re-runs the winner with GET+PUT interleaved (12 flows). Whichever schedule doesn't collide *is* the topology measurement.
+
+### Result (stock 3.2 GHz, DECR-1000A)
+
+```
+cfg   matching        GB/s      cfg   matching        GB/s
+ 0    01/23/45       110.9       9    04/12/35       137.4
+ 1    01/24/35       100.2      10    04/13/25       131.4
+ 2    01/25/34       135.1      11    04/15/23       136.7
+ 3    02/13/45       136.9      12    05/12/34       123.8
+ 4    02/14/35       137.5      13    05/13/24       136.3
+ 5    02/15/34       127.8      14    05/14/23       137.9  <- best
+ 6    03/12/45       137.6      15    cycle +1        89.7
+ 7    03/14/25        70.9      16    cycle -1        69.9
+ 8    03/15/24        76.6
+```
+
+**Best: 137.9 GB/s = 90% of the 153.6 port-bound ceiling** - +24% over the fixed logical pairing (config 0), from placement alone. GET+PUT on the winner adds nothing (136.8): one flow per port direction already saturates the grant path. Under config 14 the PMU shows **all four data rings loaded** (86/72/86/60% busy) where the old fixed pairing pinned two rings and idled two.
+
+### What the spread says
+
+- The worst matching (config 7, all three "distant" pairs) is **half** the best. Placement can cost you 2x on this fabric.
+- The spread is stable and reproducible, so **LV2's logical->physical mapping is stable** - and NOT uniformly spaced: under §3.4's evenly-spaced model, config 0 (all logical-adjacent pairs) should have been optimal; it is mediocre. The physical ring interleaves the PPE, MIC and IOIFs between SPE sites, so logical neighbours can be several physical hops apart. The direction matrix (§3.4) sees only cyclic order; the matching sweep sees distance.
+- Both 6-cycles are terrible (70-90): a cycle forces at least one long arc per direction, and one long arc blocks a whole ring's worth of short ones.
+
+### The verdict on "300 GB/s"
+
+| ceiling | GB/s | status |
+|---|---|---|
+| 307.2 "peak" (12 concurrent transfers) | 307.2 | needs 12 ring stops active - not on 6 SPEs |
+| 204.8 "sustained" (8 SPE ports) | 204.8 | needs 8 SPEs - 2 of ours are fused off / reserved |
+| 6-SPE port-bound | 153.6 | the real target |
+| **cellmark, matching-swept** | **137.9** | **90% of real target** |
+| IBM bare-metal, 8 SPEs, hand-placed | 197 | 96% of their 204.8 - same efficiency class |
+
+The remaining 10% is now instrumented rather than speculative: the SBI profile (each SPE's bus interface, group 0x16) during the saturated getput phase shows SPE 0 moving **24.2 GB/s in + 24.2 GB/s out = 95% of the port in both directions**, with the SBI request queue full 12-15% of cycles and zero command retries. The last 5% per port dies in those brief queue-full stalls - nothing is left recoverable from software.
+
+**`best_cfg` is not stable across runs.** Repeat runs on this console return 6, 14 or 11. This is not topology drift: configs 6/14/9/11 measure 137.9 / 137.7 / 137.3 / 137.3, a spread of 0.6 GB/s (**0.44%**), so the argmax is selected by measurement noise and every member of the cluster is equivalent. Cache the measured throughput, not the config label, and treat anything within ~1% of the winner as equal.
+
+Cluster *membership* changes between consoles: a retail CECHB00 returns 14 and 2, and config 2 measures 135.1 here - 2% outside this console's cluster. Two machines disagreeing about which matchings are near-optimal indicates the visible SPEs occupy different physical ring positions, i.e. the fused-off site differs per die. The full 17-value `cfgs_a`/`cfgs_b` vector is a better topology fingerprint than the argmax; two consoles sharing a fused-off position should produce near-identical curves.
+
+Program-design takeaway: on PS3, **SPE pairing is worth discovering at runtime**. A 30 ms matching probe at startup buys up to 24% fabric bandwidth for pipeline topologies - and the best matching cannot be hardcoded, because the disabled-SPE position (and thus the map) varies between consoles. Note the realistic penalty for *not* probing is ~20%, not 2x: config 0, the logically-adjacent pairing any programmer would write by hand, measures 110.9 = 80% of best. The 2x cliff belongs to config 7, which nobody would choose deliberately.
+
+## 3.6 Atomic-cache fabric
 
 The atomic cache is a separate, dedicated 8-entry-per-SPE structure (CBE-PH §8) used by `getllar` / `putllc` reservation-based atomic ops. It bypasses the main MFC DMA queue and the EIB data rings, atomic traffic uses the atomic-cache fabric directly. Until now, nobody had published a measurement of its latency on retail PS3 silicon.
 
@@ -670,6 +762,23 @@ The PPU times the full 2-SPE thread-group join over 256K rounds per SPE (512K to
 Atomic-cache:  150 ns/bounce   6.65M rounds/sec
 ```
 
+### What the ATO island counters say (v2.3)
+
+The atomic unit's own PMU group (0x13), measured during the ping-pong: `PUTOK` = 262,144 per window with `PUTRTY` = **1** - of a quarter million lock handoffs, exactly one reservation was ever lost. The turn-parity protocol makes putllc failure a non-event; **150 ns is pure line-transfer latency, not contention churn**. ~44% of `getllar` spins draw a retry response while the line is in the remote cache - that is the spin loop working as designed, not a pathology.
+
+### Contention scaling (free-for-all, v2.3)
+
+N SPEs all `getllar`/increment/`putllc` one line unconditionally - real
+reservation contention, no turn protocol:
+
+| N SPEs | successful Mops (aggregate) | putllc loss rate |
+|---|---|---|
+| 2 | 7.25 | 37% |
+| 4 | 6.40 | ~43% |
+| 6 | **5.33** | **48%** |
+
+Two things worth framing. Free-for-all at N=2 *beats* the polite turn-taking protocol (7.25 vs 6.65 Mops) - blind optimism wins when contention is cheap. And scaling degrades remarkably gracefully: tripling the contenders costs only 26% of aggregate throughput, with the loss rate saturating just under 50%. A single atomic line under maximum possible contention on this machine still completes 5.3M updates/sec - **lock-free single-line structures (counters, queue heads, tickets) remain fully viable at 6 SPEs**. Compare x86-class parts where a hot cacheline under 6-way contention routinely loses an order of magnitude.
+
 ### Interpretation
 
 **150 ns per bounce** = the time for one 128B atomic line to transit from one SPE's atomic cache to another's, including the snoop / invalidate of the source cache. This is comparable to inter-core cache ping-pong on modern x86 (~50–100 ns, but on much newer silicon and at 4–5 GHz). For 2006 Cell silicon at 3.2 GHz it's a pretty competitive number.
@@ -682,7 +791,7 @@ For program design:
 
 The atomic-cache fabric is the under-documented half of Cell's inter-SPE communication story. Most public discussion focuses on EIB ring bandwidth; the atomic path is mentioned in IBM docs as "fast and dedicated" with no concrete latency number for the PS3 silicon. This benchmark fills that gap.
 
-## 3.6 Mailbox + event queue
+## 3.7 Mailbox + event queue
 
 The mailbox is the dedicated PPE<->SPE control channel. A hardware FIFO on each SPU's local store interface. There are three mailboxes per SPU:
 
@@ -804,9 +913,17 @@ Each digit position is independent -> trivially parallel across 6 SPEs. Cost per
 
 ### Implementation
 
-`spu_pi_kernel.c`. Uses double precision throughout (SP would lose significance past ~10^4 digit positions). The SPE has no hardware DP divide, so each `mod_pow16` call precomputes `1/m` once and uses multiplication thereafter, eliminating O(log p) divides per call.
+`spu_pi_kernel.c`. Uses double precision throughout (SP would lose significance past ~10^4 digit positions). The SPE has no hardware DP divide, compare, or int conversion; on SPU builds those come from native DP sequences instead of libgcc soft-float calls:
 
-PPU-side self-test at init: `pi_hex_digit(0..7)` is compared against the known first 8 hex digits of π (`243f6a88`). PASS confirms the algorithm is correct; the SPU compiles the same source so a PPU pass implies SPU pass too.
+- **mod reduction**: quotient estimate x `1/m`, rounded to an integer with the `+2^52` mantissa trick, subtracted exactly with one `dfnms`, then folded into `[0, m)` by a sign-bit select done with integer ops (no DP compare exists on PS3-era SPUs). Exact for this kernel's ranges (m < 2^20, products < 2^40) regardless of how the estimate rounds.
+
+- **reciprocals**: SP `frest` estimate + 1 SP + 2 DP Newton steps (~51 bits), computed once per denominator and reused for the mod chain and the series term.
+
+- **uint->double**: `csflt` + `fesd`, exact below 2^24.
+
+The v2.0 kernel used portable expressions for all of these; on SPU each one compiled to a libgcc call (`__divdf3`, `__fixdfsi`, `__float_unssidf`, `__ledf2` - 150 call sites in the hot path, ~50-200 cycles each). Replacing them is an 8x throughput change with bit-identical digits.
+
+PPU-side self-test at init: `pi_hex_digit(0..7)` is compared against the known first 8 hex digits of π (`243f6a88`). PASS confirms the algorithm is correct; the SPU path's digits at N=10000 also match the portable path bit-for-bit.
 
 ### Measurement at stock 3.2 GHz
 
@@ -814,52 +931,46 @@ Computing 30 digits per batch at position N=10000 (5 per SPE):
 
 | Metric | Value |
 |---|---|
-| Throughput | **39.99 digits/sec** |
-| Batch wall time | 750 ms |
-| Aggregate DP rate | ~0.14 GFLOPS |
-| % of SPE DP peak | **~1.2%** |
-| Stock baseline (score 100) | 40.0 digits/sec |
+| Throughput | **321 digits/sec** (v2.0 portable-C kernel: 40.0) |
+| Batch wall time | 93 ms |
+| Aggregate DP rate | ~1.1 GFLOPS |
+| % of SPE DP peak | **~10%** |
+| Stock baseline (score 100) | 321.2 digits/sec |
 
 ### Interpretation
 
-Pi BBP is a poor fit for SPE silicon:
+Pi BBP remains the least SPE-shaped workload in the suite:
 
-- **No hardware DP divide** - emulated via software, ~30 cycles each.
+- **No hardware DP divide/compare/int-convert** - every one costs a multi-op native sequence (or, if written portably, a libgcc call an order of magnitude worse).
 - **No SIMD utilisation** - BBP is scalar number-theory code.
-- **DP FMA out-of-phase stall** (§2.1.2) caps SPE DP throughput at ~1.83 GFLOPS regardless.
+- **DP FMA out-of-phase stall** (§2.1.2) caps SPE DP throughput at ~1.83 GFLOPS/SPE regardless.
 - **Branchy** - `if (p & 1)` in `mod_pow16` can't be branch-hinted cleanly.
-- **Int<->double conversions** inside `dfloor_pos` are slow on SPE (each requires a pipeline-stalling type conversion intrinsic).
 
-So 1.2% of DP peak is the realistic floor for naive DP scalar code on SPE. Real-CPU comparison at position N=10000: a modern Apple M5 / Ryzen core hits ~5000–10000 digits/sec (probably even more) single-threaded. This is **100–250x faster than 6 PS3 SPEs combined**. That's mostly 2006 silicon vs 2026 silicon plus algorithm-vs-architecture mismatch; it's a deliberate inclusion in cellmark precisely because it *doesn't* showcase Cell's strengths, so the composite score reflects "general-purpose code", not just the best case.
+~10% of DP peak is the realistic ceiling for tuned DP scalar code on SPE; the naive portable version measured 1.2%. Real-CPU comparison at position N=10000: a modern Apple M5 / Ryzen core hits ~5000–10000 digits/sec single-threaded, still 15-30x faster than 6 PS3 SPEs combined. It's a deliberate inclusion in cellmark precisely because it *doesn't* showcase Cell's strengths, so the composite score reflects "general-purpose code", not just the best case.
 
-## 5.2 FFT (1D radix-2 complex SP, SIMD batched)
+## 5.2 FFT (1D radix-4 complex SP, SIMD batched)
 
 ### Algorithm
 
-Cooley-Tukey radix-2 decimation-in-time, single-precision complex, SoA layout (separate real/imag arrays). FFT_N = 1024 points, log2(N) = 10 stages. Cost = (N/2) x log2(N) x 5 SP flops = 25,600 flops per FFT.
+Cooley-Tukey **radix-4** decimation-in-time, single-precision complex, SoA layout (separate real/imag arrays). FFT_N = 1024 = 4^5, so **5 passes** instead of radix-2's 10 and 1,280 butterflies instead of 5,120. Reported flops keep the standard 5·N·log2(N) convention (25,600 per FFT) so Mpoints and GFLOPS stay comparable across kernel versions.
 
 ### Implementation
 
-`spu_fft_kernel.c`. SIMD batched: 4 logical FFTs run in lockstep across the 4 lanes of `vector float`. Each butterfly is one set of vector ops:
+`spu_fft_kernel.c`. SIMD batched: 4 logical FFTs run in lockstep across the 4 lanes of `vector float` - lanes never exchange data, so there is zero shuffle cost. Base-4 digit-reversed input permutation, natural output. The 4-point DFT core (t3 rotated by ±i):
 
 ```c
-vp_imim = spu_mul(vw_im, vb_im);
-vp_imre = spu_mul(vw_im, vb_re);
-vtmp_re = spu_msub(vw_re, vb_re, vp_imim);   // w_re*b_re - w_im*b_im
-vtmp_im = spu_madd(vw_re, vb_im, vp_imre);   // w_re*b_im + w_im*b_re
-re[i] = spu_add(va_re, vtmp_re);
-im[i] = spu_add(va_im, vtmp_im);
-re[j] = spu_sub(va_re, vtmp_re);
-im[j] = spu_sub(va_im, vtmp_im);
+t0 = a + c   t1 = a - c   t2 = b + d   t3 = b - d
+X0 = t0 + t2                 X2 = t0 - t2
+X1 = (t1r + t3i, t1i - t3r)  X3 = (t1r - t3i, t1i + t3r)
 ```
 
-Twiddle factors `w_re`, `w_im` are scalar table lookups broadcast across lanes via `spu_splats` sidesteps the strided-gather problem that single-FFT-vectorized FFTs face.
+Pass 1 is twiddle-free (all w^0) - pure add/sub, no multiplies. Later passes apply w^j, w^2j, w^3j to b/c/d before the core; twiddles come from pre-splatted `vector float` tables (N entries, not N/2 - the w^3j index reaches 765). Four butterflies unroll per loop iteration: **320 iterations per FFT vs radix-2's 5,120**, with 4 independent dependency chains covering the mul -> madd -> add latency - the same chain-depth rule as every other kernel in this project.
 
-This inner-loop SIMD pattern is adopted from **FFTC** (Bader, Agarwal, Petrini, *et al.*, "FFTC: Fastest Fourier Transform for the IBM Cell Broadband Engine", CellBuzz 2007). FFTC's *parallelism model*, one big FFT distributed across 8 SPUs with hardcoded log2(8)=3-stage inter-SPE sync, does not port cleanly to PS3 (only 6 SPUs accessible; log2(6) is not an integer, so the radix-2 sync network has no clean equivalent). cellmark uses a different parallelism model: **6 SPUs x 4 lanes = 24 independent logical FFTs in parallel, zero inter-SPE traffic**. Same inner-loop techniques, different outer-loop topology.
+The lineage: the SIMD-batch model and radix-4 direction come from **FFTC** (Bader, Agarwal, Petrini, *et al.*, CellBuzz 2007), but the parallelism model differs - FFTC distributes one FFT across 8 SPUs with a hardcoded log2(8) sync network that has no 6-SPU equivalent; cellmark runs **6 SPUs x 4 lanes = 24 independent FFTs, zero inter-SPE traffic**.
 
 ### Self-validation
 
-Each batch's first SIMD-pass uses an impulse input (`re[0]=1`, rest zero) on lane 0. Expected output: `re[k]=1` for all k, `im[k]=0` for all k. The SPE computes max bin error vs expectation and ships it back. PPU surfaces worst-of-six. This validates the *actual SIMD code path* every batch (not just a PPU-side scalar reference of the algorithm).
+Each batch's first SIMD-pass uses an **impulse at n=1** (`re[1]=1`, rest zero). Its transform is exactly w^k, so every twiddle the kernel can touch is checked against the kernel's own table. (The previous test used an impulse at n=0, whose transform is `X[k]=1` *for any twiddle values whatsoever* - it validated almost nothing.) The index math and twiddle schedule were additionally validated against a naive DFT in double precision before deployment (relative error 3e-13).
 
 ### Measurement at stock 3.2 GHz
 
@@ -867,27 +978,28 @@ Each batch's first SIMD-pass uses an impulse input (`re[0]=1`, rest zero) on lan
 
 | Metric | Value |
 |---|---|
-| Throughput | **184.82 Mpoints/sec** (0.18 MFFTs/sec) |
-| Batch wall time | 1.1 ms |
-| Aggregate SP rate | ~9.3 GFLOPS |
-| % of SPE SP-FMA peak | **~6%** |
-| Self-test max error | 0.00 (bit-exact for impulse) |
-| Stock baseline (score 100) | 184.82 Mpoints/sec |
+| Throughput | **725.7 Mpoints/sec** (radix-2 v2.2: 319.4, v2.0: 184.8) |
+| Batch wall time | ~0.28 ms |
+| Aggregate SP rate (5N·log2N convention) | ~36.3 GFLOPS |
+| % of SPE SP-FMA peak | **~24%** |
+| Self-test max error | 1.84e-16 (impulse@1 vs w^k) |
+| Stock baseline (score 100) | 725.74 Mpoints/sec |
 
-### Why only 6% of peak
+### The path here: 184.8 -> 304 -> 319 -> 725.7
 
-The butterfly inner has **8 even-pipe ops in a 3-deep dependency chain** (mul -> fma -> add/sub). The 4-lane SIMD widens each op but doesn't shorten the chain; SP FMA has 6-cycle latency and 1-cycle throughput, so the chain takes ~18 cycles to drain per butterfly even with perfect pipelining. The early stages (m_half = 1, 2) have tiny inner-loop trip counts, so loop-control overhead and small-N effects dominate them. Scalar twiddle loads + splats add latency that the inner loop can't hide.
+Three separate fixes, in order of discovery:
 
-The FFTC paper hits ~70 GFLOPS aggregate on 8 SPUs (8 GFLOPS/SPU = 31% of peak) by:
-- Vectorising *within* one FFT (4 butterflies of the same FFT processed in parallel), which gives stride-1 twiddle loads.
-- Combining early-stage radix-2 butterflies into radix-4/8 to amortise the loop overhead.
-- Using DMA double-buffering since their FFTs span multiple SPUs.
+1. **Loop interchange** (184.8 -> 304): v2.0 iterated blocks outer / twiddles inner, re-loading and re-splatting a twiddle pair per butterfly - 5,120 scalar loads + `shufb` per FFT. Twiddle-outer drops that to 1,023.
 
-The cellmark FFT could close half the gap with similar techniques. The 4.3x speedup over the scalar baseline (43 Mpoints/sec -> 184) is a good return on a single SIMD pass; further optimization is deferred to a future revision since the current number is a valid, validated workload measurement.
+2. **Pre-splatted twiddle tables** (304 -> 319): the scalar table cost a load *and* a `shufb` per broadcast, both odd-pipe, in an odd-pipe bound loop. 16 KB of LS buys the op back.
+
+3. **Radix-4** (319 -> 725.7, **2.29x**): the arithmetic saving is only ~12%, so the size of this jump is the interesting datum. Radix-2's real cost was structural: measured ~48 cycles per butterfly against ~8 even-pipe ops of work. The inner trip count collapses toward 1 in the late stages, so nearly every butterfly paid a loop branch (no dynamic predictor on the SPU) and ran as a lone 3-deep dependency chain. Radix-4 with a 4-butterfly unroll fixes the *shape*: 16x fewer iterations and 4 chains in flight. The win was never about flops.
+
+FFTC's published figure is ~31% of peak - on 8 blade SPEs, bare metal. 725.7 Mpts = ~24% of peak on 6 SPEs under LV2/GameOS. The remaining gap is the odd-pipe load/store/quadword traffic per butterfly, which radix-8 or fused-pass variants would attack; deferred, since past this point the bench stops being comparable to its own history.
 
 ### Real-CPU comparison
 
-A modern desktop FFTW or MKL single-thread N=1024 FFT hits ~5–10 GFLOPS = ~200–400 Mpoints/sec. 6 PS3 SPEs at 184 Mpoints/sec is **~50–100% of a single modern core**, which is a much more flattering ratio than Pi BBP shows. SIMD-friendly dense FMA workloads are Cell's wheelhouse.
+A modern desktop FFTW or MKL single-thread N=1024 FFT hits ~5-10 GFLOPS = ~200-400 Mpoints/sec. 6 PS3 SPEs at 725.7 Mpoints/sec now sit **~2x a modern single core** rather than merely inside its range. SIMD-friendly dense FMA workloads are Cell's wheelhouse.
 
 ## 5.3 Composite cellmark score
 
@@ -900,6 +1012,112 @@ composite = (score_1 * score_2 * ... * score_N) ^ (1/N)
 Each `score_k = (measured_k / ref_stock_k) * 100`, where `ref_stock_k` is the stock 3.2 GHz baseline for workload k. So at stock, every workload reads ~100 and the composite ~100 too. An overclocked / underclocked / patched-firmware console reads above or below 100 in proportion to its delta from stock.
 
 Geometric mean is the standard Cinebench-style aggregate: it penalises any single very-low score (one failing workload tanks the composite) and rewards uniform improvement across all workloads. Future workload additions (AES, SHA, prime sieve) will each contribute a single normalised score to the same composite.
+
+## 5.4 Kleinian raymarcher - divergence and ray compaction (v2.5)
+
+### The problem
+
+The Reflectoids Pseudo-Kleinian raymarcher is SoA-SIMD: 4 rays per vector, 16 rays in flight as four groups so the DE's ~60-cycle recurrence stays covered by independent chains (the chain-depth rule). But unlike mandelbrot's escape iteration, adjacent rays here terminate hundreds of steps apart and then *bounce* (up to 3 reflections). The v2.4 packet tracer marched a fixed 16-ray packet until its last ray died: the measured useful-lane fraction was ~28%, and every scheduling fix inside the packet (16-ray chains, forced inlining, pair-level retirement) moved the needle <=7%. Divergence, not issue scheduling, was the wall.
+
+### The fix: persistent wavefront + per-lane refill
+
+v2.5 keeps 16 lanes permanently full of live rays. A lane that terminates raises an event: its group's registers dump to LS, the lane is pushed on a shade queue and refilled in place - reflection queue first, then the next pixel of the strip. Rays finish out of order, so the frame renders in 4-row strips with pixels finalized by index and whole strips DMA'd double-buffered. Three details mattered:
+
+1. **One branch in the steady state.** Lanes only die at termination events, so the all-dead and reflection-revive checks live *inside* the (gather-predicated, `__builtin_expect`-hinted) event branch. Each removed gather->extract->branch chain is serial latency the march can't hide.
+
+2. **Shading is half the frame at low step counts** - and its 5-tap AO is a *dependent* chain of DE evaluations that a single 4-lane group cannot fill. The shade queue therefore flushes 8 terminations at a time and pairs the AO taps and the colour fold across two groups through the same paired-DE call the march uses. Compaction alone was *flat* on the fast preset; paired shading is what moved it.
+
+3. **Cold per-ray state lives in LS arrays** (colour accumulator, bounce count, pixel id), not registers - the march loop's register set stays lean enough that GCC keeps all four groups' hot state (position/direction/distances/masks) register-resident. Disassembly check: the fold loop runs all four groups interleaved, 186 fp ops against 35 odd-pipe-absorbed memory ops.
+
+### Results (identical frame sets, deterministic keyframe flight)
+
+| preset | steps/bounces | packet v2.4 | wavefront v2.5 | speedup |
+|---|---|---|---|---|
+| fast | 64 / 1 | 104.2 ms/frame | 97.7 | 1.07x |
+| default | 96 / 2 | 278.5 ms/frame | 218.8 | 1.27x |
+| quality | 137 / 3 | 395.1 ms/frame | 288.2 | 1.37x |
+
+The gain grows with divergence (longer marches, more bounces). It is honest but well short of the ~3.5x the 28%-useful-lane figure naively promised: pair retirement had already trimmed the packet tail, shading is a fixed cost compaction cannot touch (paired shading recovers some), and the event/refill machinery costs a few percent. Per-ray math is bit-identical to the packet tracer - the image and the useful-step counters are unchanged; only wall clock moves.
+
+### The harness lesson: fixed frames, not fixed time
+
+The kbench autopilot advances one keyframe-path step per *frame*, so a fixed measurement window in *seconds* lets a faster build fly deeper into the path and average over different (heavier) frames - the first compaction A/B read as a fast-preset *regression* purely from this. kbench now measures a fixed frame count from the path start (180/90/60 per preset) and reports `wall_ms` for that exact frame set; that number is the only valid cross-build comparator. Reproducibility of the fixed frame set is excellent: back-to-back runs repeat within ~0.3%.
+
+### The second pass: relaxation + shade saturation (v2.5.x)
+
+With compaction done, decrementer instrumentation (`shade_ticks` / `dma_ticks` in `klein_result_t`, printed as `shade_pct`/`dma_pct` on kbench info lines) corrected an assumption: **the march is ~80% of the frame at every preset** - the "shading is half of fast" estimate above was wrong. That reordered the lever list, and four more changes landed (kbench wall_ms, same fixed frame sets):
+
+1. **16-wide fused fold (1.14-1.17x)**. Disassembly showed GCC compiles two adjacent 8-wide DE calls to two *sequential* fold loops - it never jams them. A hand-fused `d_pklein16` runs all four march groups through one 128-instruction fold body with zero spills, raising even-pipe occupancy from ~75% to near the ceiling.
+
+2. **Over-relaxed sphere tracing, ω=1.4 (fast 1.03x / default 1.36x / quality 1.50x)**. Keinert-style: step by ω·D, detect sphere-overlap failure (step exceeded the sum of consecutive unrelaxed radii), roll back to the previous sphere boundary and re-step unrelaxed. The unrelaxed D is kept for termination and shading so the image class is preserved; glow is compensated by ω. DE evals/hit stayed high across the change - rays are not tunnelling. Image-affecting: the one deviation from boxplorer2's shipped marcher.
+
+3. **DE micro-trims + tetrahedral normals (1.086/1.119/1.141x)**. The `r2>0` guard selects are droppable on SPU (SP has no inf/nan and `frest` saturates); the basic-shape distance folds its rsqrt into the Newton step. Normals moved from 6 half-occupied 8-wide calls (central differences) to a 4-tap tetrahedral basis packed as two *saturated* 16-wide calls.
+
+4. **Batched AO (1.00/1.02/1.03x)**. The "serial" 5-tap AO chain is not serial: the tap distances are the fixed sequence (2,3,5,9,17)·ao_ed, independent of the DE results - only the occlusion *sum* depends on them. All 10 evals (5 taps x 2 shade groups) issue as two 16-wide calls plus one 8-wide.
+
+Null results: **iteration LoD never fires** - dropping fold iterations once the pixel cone (proportional to ray t) exceeds their detail scale is sound in isolation, but the fused 16-wide loop runs one trip count for all lanes and compaction refills every retired lane with a fresh t~0 ray, so the youngest lane vetoes every single call (instrumented: average iterations/call equals the full count to two decimals even with the first threshold at t=0.1; the bound computation alone cost ~2%). Compaction and coherence-based LoD are structurally at odds - the same age-mixing that keeps the lanes full guarantees a veto; per-group trip counts would unfuse the fold and hand back its measured 1.14-1.17x. The other classic culls come free in a raymarcher: viewport culling by construction (work is per-pixel, there is no scene list), distance culling as the t-proportional epsilon plus relaxation (built). Also null: 8-row strips (double the DMA granularity) changed nothing - `dma_pct` was already 0; and the RSX cone-march prepass is now **off by default** (D-pad UP re-enables): relaxation superseded its win everywhere but ~7% at fast, and its glow term is inherently quantized to the 4x4 map texels - two compensation attempts both painted the block grid onto the image, unacceptable in a benchmark whose flight is the product.
+
+| preset | packet v2.4 | final v2.5 | total |
+|---|---|---|---|
+| fast | 18757 wall_ms | 14364 | 1.31x |
+| default | 25068 | 11066 | 2.27x |
+| quality | 23708 | 8589 | **2.76x** (2.53 -> 6.99 fps) |
+
+Where it stops: the march sits at the even-pipe issue ceiling, normals and AO are saturated, and shade is down to 16-33% of the frame.
+
+## 5.5 RSX fragment ALU calibration (v2.5)
+
+### The question
+
+"Mandelbrot RSX is slow as hell" - is that the G70 dynamic-branch penalty (RSX-UM: a divergent branch costs ~6 stalled pipeline passes), or is the RSX simply out of ALU? And the question behind it: how much marching help could the RSX give the kleinian raymarcher?
+
+### The instrument
+
+`autobench.cfg` = `rsxmandel` flies the same deterministic seahorse dive as the SPE mandelbrot (120 frames, frame-counted) through two fragment shaders at native 1920x1080, 255 iterations:
+
+1. **rsxm.branch** - the shipping shader: cardioid pre-trap plus TWO dynamic branches per iteration (uniform bound check + escape test).
+
+2. **rsxm.fixed** - the calibration shader: no pre-trap, no branches; sce-cgc emits a constant-count hardware LOOP, and every pixel executes exactly 255 iterations, so `W*H*255*fps` is the *exact* ALU iteration rate.
+
+### Results (stock DECR, 1920x1080)
+
+| shader | fps | ms/frame | Miter/s |
+|---|---|---|---|
+| rsxm.fixed fp32 | 4.99 | 200.2 | **2641 exact** |
+| rsxm.fixed fp16 | 4.99 | 200.2 | 2641 (bit-different binary, identical time) |
+| rsxm.branch (early-out) | 7.58 | 132.0 | - |
+
+Three findings:
+
+1. **RSX fragment ALU = 2.64 Giter/s = 1.08x the entire 6-SPE aggregate** (2.45 Giter/s executed) on this fp arithmetic mix. Per pipe: 2641M / 550 MHz / 24 pipes = ~5 cycles/iteration for a ~7-op body - ~70% ALU efficiency inside a hardware loop. There is effectively a seventh-through-twelfth SPE's worth of fp32 compute sitting in the fragment array.
+
+2. **fp32 runs at full fp16 rate.** The two fixed binaries differ but time identically to the millisecond - halves only pay off through register pressure, and a 4-register shader has none. Raymarcher- grade precision costs nothing.
+
+3. **Dynamic branches are a real cost but a net win here**: early-out beats brute force 1.51x despite paying the divergence machinery up to 510 times per pixel. The manual's per-branch penalty is not a death sentence; it just shrinks early-out's margin (a mask-based SPE kernel gets far more from the same early-out).
+
+Also worth recording: the GPU pipeline is *deterministic to ~1 ms per 120-frame run* - wall_ms repeated exactly across runs. RSX measurements need no scatter analysis.
+
+### So why is RSX mandelbrot "slow as hell"?
+
+Because the workload is huge, not because the RSX is misbehaving: 1080p x 255 iterations = 528M iterations/frame = ~20x a 60 fps budget at the measured ALU rate. The SPE version wins wall-clock 3.2x (24.4 vs 7.6 fps on the same flight) because its early-out is per-4-lane-mask rather than branch-granular and its cardioid pre-trap is free.
+
+### Implication for the kleinian hybrid
+
+The ALU is there, but the naive plan fails arithmetic: a fixed-step full-res RSX primary-march pass at quality (137 steps, ~27 mandel- iteration-equivalents per DE) costs ~320 ms of RSX time against a 288 ms total SPE frame - slower than not offloading, even fully pipelined. The credible hybrid is a **low-res conservative-distance prepass** (e.g. quarter-res cone march, ~40 ms RSX) that the SPE wavefront uses to fast-forward each ray past empty space; that and the FXAA DoF post-pass are the two RSX projects worth building.
+
+### The hybrid, built (v2.5): what it took and what it bought
+
+All three RSX assists shipped: FXAA post pass (XDR-texture sample -> scanout, NV3089 blit as fallback), DoF from an SPE-written primary-hit depth buffer with centre autofocus, and the 160x90 cone-march prepass, pipelined one frame ahead (drawn during render for the next autopilot camera, so the GPU overlaps the SPE march; manual flight skips it - a stale-camera map would overshoot). Hardware constraints that shaped the implementation:
+
+1. **G70 float-RT colour writes silently produce zero** through the fragment path (F_X32 surface, `out float4` fp32 - doesn't matter). The map is byte-packed into an ARGB8 target instead: t = 10*(R*255+G)/65025, 16-bit fixed, quantization 1.5e-4.
+
+2. **The ROP tile caches only flush to XDR on a surface switch** - a write-back label placed while the render target is still current fires with the data still in the ROPs. Switch the surface away, THEN write the label.
+
+3. **A label queued behind `cellGcmSetWaitFlip` waits for vsync**: the serial in-tick prepass paid ~17 ms/frame (draw + flip alignment) and turned a real -12% SPE gain into a net loss until the pass was pipelined a frame ahead.
+
+4. **The conservative margin must respect the scene's DE scale**: the flight keyframes hug the structure at DE ~1e-3 (host-verified), so a margin of 2x min_dist (1.6e-3) exceeded the camera DE and killed every march on its first step - an all-zero map that looked exactly like the float-RT bug. The margin only needs to beat the map quantization (3e-4).
+
+Result on identical frame sets (kbench/kpre A/B): fast preset SPE march 111 -> 98 ms (-12%), net wall 1.056x with all display features; default recoups the FXAA cost; quality is bounce-dominated and unaffected. FXAA itself costs ~8 ms of display path (fragment pass + flip interaction vs the near-free blit) - the price of real AA, and the residual serialization (suspected dbgfont SYNC_ON waiting on our GPU passes) is a known open item. The honest headline: on a scene whose camera path hugs the geometry, a conservative prepass can only skip the open space that exists - a modest, real win at low bounce counts, nothing at high ones.
 
 ---
 
@@ -941,7 +1159,7 @@ The full PAID table makes it clear: every privileged auth-id is path-locked to `
 
 The blocker is that `sys_spu_initialize(MAX_SPES=6, 1)` requests 6 thread + 1 raw = 7 SPUs but PS3 only exposes 6. Reserving one for raw mode forces every 6-SPE thread group (compute, EIB pairs, DMA aggregate) to drop to 5 SPEs and re-measure. The trade-off wasn't worth disrupting the other benches.
 
-The mailbox bare-metal floor is therefore documented as a *predicted bound* (§3.6); the measured 11.6 μs is the realistic cost any thread-mode PS3 program pays.
+The mailbox bare-metal floor is therefore documented as a *predicted bound* (§3.7); the measured 11.6 μs is the realistic cost any thread-mode PS3 program pays.
 
 ---
 

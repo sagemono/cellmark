@@ -59,6 +59,9 @@ static uint32_t g_cached_palette= 0;
 static float    g_cached_hue    = 0.0f;
 static int      g_cache_valid   = 0;
 
+static int      g_autopilot = 0;
+static uint32_t g_ap_frame  = 0;
+
 static mandel_params_t g_params [MANDEL_NUM_SPES] __attribute__((aligned(128)));
 static mandel_result_t g_results[MANDEL_NUM_SPES] __attribute__((aligned(128)));
 static mandel_summary_t g_summary;
@@ -186,6 +189,7 @@ static void release_frame_buffer(void)
 
 static void mandelbrot_start(void)
 {
+    g_autopilot = 0;
     if (g_frame_buf) return;
     if (try_allocate_frame_buffer() != 0) {
         record_failure(ERR_FRAME_ALLOC, 0);
@@ -212,10 +216,41 @@ static double analog_axis(uint8_t raw)
     return (double)v / 103.0;
 }
 
+#define AP_TARGET_RE  -0.743643887037151
+#define AP_TARGET_IM   0.131825904205330
+#define AP_ZOOM_RATE   0.985
+#define AP_MIN_HALFW   3.0e-5 // stay above fp32 wall
+
+static void autopilot_step(void)
+{
+    double aspect = (g_render_w > 0) ? ((double)g_render_h / (double)g_render_w) : 1.0;
+
+    if (g_ap_frame == 0 || g_half_w <= AP_MIN_HALFW) {
+        g_center_re = -0.75;
+        g_center_im =  0.0;
+        g_half_w    =  1.75;
+        g_ap_frame  =  0;
+    }
+    g_center_re += (AP_TARGET_RE - g_center_re) * 0.08;
+    g_center_im += (AP_TARGET_IM - g_center_im) * 0.08;
+    g_half_w    *= AP_ZOOM_RATE;
+    g_half_h     = g_half_w * aspect;
+    g_ap_frame++;
+}
+
+void mandelbrot_set_autopilot(int on)
+{
+    g_autopilot = on;
+    g_ap_frame  = 0;
+    g_cache_valid = 0;
+}
+
 static void apply_held_pad(void)
 {
     double aspect   = g_half_h / g_half_w;
     double pan_step = 0.02 * g_half_w;
+
+    if (g_autopilot) { autopilot_step(); return; }
 
     {
         double lx = analog_axis(pad_lx);
@@ -417,6 +452,8 @@ void mandelbrot_input(uint16_t btns1, uint16_t btns2)
     if (btns2 & CELL_PAD_CTRL_L1) {
         reset_view();
     }
+    if (btns1 & (CELL_PAD_CTRL_SELECT | CELL_PAD_CTRL_R3))
+        mandelbrot_set_autopilot(!g_autopilot);
 }
 
 const mandel_summary_t *mandelbrot_get_summary(void) { return &g_summary; }

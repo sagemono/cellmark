@@ -23,11 +23,28 @@ static const pmu_event_t g_eib_pmu_events[] = {
 static const pmu_profile_t g_eib_pmu_profile = {
     g_eib_pmu_events,
     sizeof(g_eib_pmu_events) / sizeof(g_eib_pmu_events[0]),
-    -1, -1
+    -1, -1, "rings"
 };
+
+static const pmu_event_t g_eib_pmu_events_sbi[] = {
+    { CELL_PERF_SIGNAL_SBI_SENT_DATA,          0, 0, "TX"     },
+    { CELL_PERF_SIGNAL_SBI_RECEIVED_DATA,      0, 0, "RX"     },
+    { CELL_PERF_SIGNAL_SBI_REQUEST_QUEUE_FULL, 0, 0, "RQFULL" },
+    { CELL_PERF_SIGNAL_SBI_SENT_RETRY_TO_GCMD_DUE_TO_RD_Q_FULL, 0, 0, "RDRTY" },
+};
+
+static const pmu_profile_t g_eib_pmu_profile_sbi = {
+    g_eib_pmu_events_sbi,
+    sizeof(g_eib_pmu_events_sbi) / sizeof(g_eib_pmu_events_sbi[0]),
+    0, -1, "sbi"
+};
+
+static uint32_t g_eib_pmu_alt = 0;
+static int      g_eib_pmu_last_was_sbi = 0;
 
 static pmu_result_t  g_eib_pmu_result;
 static pmu_history_t g_eib_pmu_history;
+static pmu_history_t g_eib_pmu_history_sbi;
 static int           g_eib_pmu_history_mode = -1;
 static uint32_t      g_eib_pmu_log_counter = 0;
 
@@ -75,6 +92,22 @@ static int      g_nxn_idx          = 0;
 static uint32_t g_nxn_batches_here = 0;
 #define EIB_NXN_BATCHES_PER_VALUE  4
 #define EIB_NXN_TOTAL_PAIRS        30
+
+static const uint8_t g_sat_partner[EIB_SAT_CONFIGS][EIB_NUM_SPES] = {
+    {1,0,3,2,5,4}, {1,0,4,5,2,3}, {1,0,5,4,3,2},
+    {2,3,0,1,5,4}, {2,4,0,5,1,3}, {2,5,0,4,3,1},
+    {3,2,1,0,5,4}, {3,4,5,0,1,2}, {3,5,4,0,2,1},
+    {4,2,1,5,0,3}, {4,3,5,1,0,2}, {4,5,3,2,0,1},
+    {5,2,1,4,3,0}, {5,3,4,1,2,0}, {5,4,3,2,1,0},
+    {1,2,3,4,5,0}, {5,0,1,2,3,4},
+};
+
+static eib_sat_summary_t g_sat_summary = { {0}, {0}, 0.0f, 0, 0, 0 };
+static int      g_sat_idx          = 0;
+static uint32_t g_sat_batches_here = 0;
+static int      g_sat_phase_getput = 0;
+#define EIB_SAT_BATCHES_PER_VALUE   2
+#define EIB_SAT_GETPUT_BATCHES      4
 static void nxn_pair_for_idx(int idx, int *src, int *dst)
 {
     int s = idx / (EIB_NXN_SPES - 1);
@@ -123,6 +156,10 @@ float eib_benchmark_run(int mode, int active_readers, int src, int dst)
         if (mode == EIB_BENCH_NXN) {
             g_params[i].partner_idx = (uint32_t)dst;
             if (i != src) g_params[i].iterations = 0;
+        } else if (mode == EIB_BENCH_SATURATE) {
+            // active_readers = config index, src = 1 for GET+PUT
+            g_params[i].partner_idx = (uint32_t)g_sat_partner[active_readers][i];
+            if (src) g_params[i].direction = EIB_DIR_GETPUT;
         } else {
             g_params[i].partner_idx = (uint32_t)partner_for(mode, i);
             if (mode == EIB_BENCH_HOTSPOT || mode == EIB_BENCH_HOTSPOT_SWEEP) {
@@ -143,7 +180,12 @@ float eib_benchmark_run(int mode, int active_readers, int src, int dst)
         if (ret != CELL_OK) goto fail_group;
     }
 
-    pmu_begin(&g_eib_pmu_profile);
+    {
+        int use_sbi = (mode == EIB_BENCH_SATURATE && src && (g_eib_pmu_alt++ & 1u));
+        if (use_sbi) pmu_begin_spu(&g_eib_pmu_profile_sbi, (uint32_t)spu_threads[0], (uint32_t)spu_threads[1]);
+        else         pmu_begin(&g_eib_pmu_profile);
+        g_eib_pmu_last_was_sbi = use_sbi;
+    }
     SYS_TIMEBASE_GET(t0);
 
     ret = sys_spu_thread_group_start(spu_group);
@@ -162,30 +204,41 @@ float eib_benchmark_run(int mode, int active_readers, int src, int dst)
     pmu_end_and_read(&g_eib_pmu_result);
 
     if (g_eib_pmu_result.ok) {
+        pmu_history_t *hist = g_eib_pmu_last_was_sbi ? &g_eib_pmu_history_sbi : &g_eib_pmu_history;
         int key;
-        if (mode == EIB_BENCH_NXN) key = (mode << 16) | (src << 8) | dst;
-        else                       key = (mode << 16) | (active_readers & 0xff);
+        if (mode == EIB_BENCH_NXN)           key = (mode << 16) | (src << 8) | dst;
+        else if (mode == EIB_BENCH_SATURATE) key = (mode << 16) | (src << 8) | active_readers;
+        else                                 key = (mode << 16) | (active_readers & 0xff);
         if (key != g_eib_pmu_history_mode) {
             memset(&g_eib_pmu_history, 0, sizeof(g_eib_pmu_history));
+            memset(&g_eib_pmu_history_sbi, 0, sizeof(g_eib_pmu_history_sbi));
             g_eib_pmu_history_mode = key;
             g_eib_pmu_log_counter = 0;
         }
-        pmu_history_push(&g_eib_pmu_history, &g_eib_pmu_result);
+        pmu_history_push(hist, &g_eib_pmu_result);
 
         g_eib_pmu_log_counter++;
         if ((g_eib_pmu_log_counter & 0x3) == 0) {
             pmu_summary_t s;
             char tag[32];
-            pmu_history_summary(&g_eib_pmu_history, &s);
             if (mode == EIB_BENCH_NXN)
                 snprintf(tag, sizeof(tag), "eib_nxn_%d_%d", src, dst);
+            else if (mode == EIB_BENCH_SATURATE)
+                snprintf(tag, sizeof(tag), "eib_sat_c%d%s", active_readers, src ? "_gp" : "");
             else if (mode == EIB_BENCH_HOTSPOT_SWEEP)
                 snprintf(tag, sizeof(tag), "eib_hot_n%d", active_readers);
             else if (mode == EIB_BENCH_HOTSPOT)
                 snprintf(tag, sizeof(tag), "eib_hotspot");
             else
                 snprintf(tag, sizeof(tag), "eib_pairs");
+            pmu_history_summary(&g_eib_pmu_history, &s);
             pmu_log_dump_summary(tag, &g_eib_pmu_profile, &s);
+            pmu_history_summary(&g_eib_pmu_history_sbi, &s);
+            if (s.ok) {
+                char tag2[40];
+                snprintf(tag2, sizeof(tag2), "%s/sbi", tag);
+                pmu_log_dump_summary(tag2, &g_eib_pmu_profile_sbi, &s);
+            }
         }
     }
 
@@ -236,6 +289,47 @@ void eib_run_batch(int bench_id, uint64_t tb_freq)
         return;
     }
 
+    if (bench_id == EIB_BENCH_SATURATE) {
+        if (!g_sat_phase_getput) {
+            g_sat_summary.active_idx = g_sat_idx;
+            now = eib_benchmark_run(EIB_BENCH_SATURATE, g_sat_idx, 0, 0);
+            if (now > 0.0f) {
+                float   *slot = &g_sat_summary.mbps[g_sat_idx];
+                uint32_t runs = g_sat_summary.runs[g_sat_idx];
+                if (runs == 0) *slot = now;
+                else           *slot = 0.7f * *slot + 0.3f * now;
+                g_sat_summary.runs[g_sat_idx] = runs + 1u;
+            }
+            g_sat_batches_here++;
+            if (g_sat_batches_here >= EIB_SAT_BATCHES_PER_VALUE) {
+                g_sat_batches_here = 0;
+                g_sat_idx++;
+                if (g_sat_idx >= EIB_SAT_CONFIGS) {
+                    int c, best = 0;
+                    for (c = 1; c < EIB_SAT_CONFIGS; c++)
+                        if (g_sat_summary.mbps[c] > g_sat_summary.mbps[best]) best = c;
+                    g_sat_summary.best_idx = best;
+                    g_sat_idx = 0;
+                    g_sat_phase_getput = 1;
+                }
+            }
+        } else {
+            g_sat_summary.active_idx = -1;
+            now = eib_benchmark_run(EIB_BENCH_SATURATE, g_sat_summary.best_idx, 1, 0);
+            if (now > 0.0f) {
+                if (g_sat_summary.getput_runs == 0) g_sat_summary.getput_mbps = now;
+                else g_sat_summary.getput_mbps = 0.7f * g_sat_summary.getput_mbps + 0.3f * now;
+                g_sat_summary.getput_runs++;
+            }
+            g_sat_batches_here++;
+            if (g_sat_batches_here >= EIB_SAT_GETPUT_BATCHES) {
+                g_sat_batches_here = 0;
+                g_sat_phase_getput = 0;   // resweep: mapping can shift between group creations
+            }
+        }
+        return;
+    }
+
     if (bench_id == EIB_BENCH_HOTSPOT_SWEEP) {
         int readers = g_sweep_idx + 1;
         g_sweep_summary.active_idx = g_sweep_idx;
@@ -276,6 +370,11 @@ void eib_run_batch(int bench_id, uint64_t tb_freq)
 const eib_nxn_summary_t *eib_get_nxn_summary(void)
 {
     return &g_nxn_summary;
+}
+
+const eib_sat_summary_t *eib_get_sat_summary(void)
+{
+    return &g_sat_summary;
 }
 
 const eib_sweep_summary_t *eib_get_sweep_summary(void)

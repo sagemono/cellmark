@@ -26,7 +26,8 @@ void render_ppe_stats(double elapsed)
     int   i;
     static const char *bench_names[PPE_BENCH_COUNT] = {
         "VMX FMA", "L1 Read BW", "L2 Read BW", "L1 Latency", "L2 Latency",
-        "FP Scalar FMA", "FXU Integer Add", "SMT Scaling (TH0+TH1)"
+        "FP Scalar FMA", "FXU Integer Add", "SMT Scaling (TH0+TH1)",
+        "Store BW", "Page Size 64K/1M"
     };
 
     hours  = (int)elapsed / 3600;
@@ -46,13 +47,13 @@ void render_ppe_stats(double elapsed)
     cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
 
     if (r->l1_gbps > 0.0f)
-        snprintf(buf, sizeof(buf), "L1 Read BW: %.2f GB/s  (28KB)", r->l1_gbps);
+        snprintf(buf, sizeof(buf), "L1 Read BW: %.2f GB/s vmx / %.2f fxu  (28KB)", r->l1_gbps, r->l1_fxu_gbps);
     else
         snprintf(buf, sizeof(buf), "L1 Read BW: ---");
     cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
 
     if (r->l2_gbps > 0.0f)
-        snprintf(buf, sizeof(buf), "L2 Read BW: %.2f GB/s  (400KB)", r->l2_gbps);
+        snprintf(buf, sizeof(buf), "L2 Read BW: %.2f GB/s vmx / %.2f fxu  (400KB)", r->l2_gbps, r->l2_fxu_gbps);
     else
         snprintf(buf, sizeof(buf), "L2 Read BW: ---");
     cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
@@ -85,10 +86,23 @@ void render_ppe_stats(double elapsed)
         snprintf(buf, sizeof(buf), "SMT same:   %.2f GFLOPS  scale=%.2fx  (FP+FP, one FPU pipe)", r->smt_same_aggr_gflops, r->smt_same_scaling);
         cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
         snprintf(buf, sizeof(buf), "SMT cross:  %.2f GFLOPS + %.2f GOPS  scale=%.2fx  (FP|FXU)", r->smt_cross_fp_gflops, r->smt_cross_fxu_gops, r->smt_cross_scaling);
-        cellDbgFontConsolePrintf(dbg_console, "%s\n\n", buf);
+        cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
     } else {
-        cellDbgFontConsolePrintf(dbg_console, "SMT:        --- (select 'SMT Scaling' to run)\n\n");
+        cellDbgFontConsolePrintf(dbg_console, "SMT:        --- (select 'SMT Scaling' to run)\n");
     }
+
+    if (r->st400k_vmx_gbps > 0.0f)
+        snprintf(buf, sizeof(buf), "Store BW:   %.2f vmx28k (%.2f cold) / %.2f vmx400k / %.2f fxu / %.2f dcbz", r->st28k_vmx_gbps, r->st28k_cold_vmx_gbps, r->st400k_vmx_gbps, r->st400k_fxu_gbps, r->st_dcbz_gbps);
+    else
+        snprintf(buf, sizeof(buf), "Store BW:   --- (select 'Store BW' to run)");
+    cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
+
+    if (r->pg64k_lat_ns > 0.0f)
+        snprintf(buf, sizeof(buf), "8MB chase:  %.1f ns 64Kpg / %.1f ns 1Mpg   stream %.2f / %.2f GB/s",
+                 r->pg64k_lat_ns, r->pg1m_lat_ns, r->pg64k_gbps, r->pg1m_gbps);
+    else
+        snprintf(buf, sizeof(buf), "8MB chase:  --- (select 'Page Size' to run)");
+    cellDbgFontConsolePrintf(dbg_console, "%s\n\n", buf);
     {
         pmu_summary_t s;
         const pmu_profile_t *pp = ppe_get_pmu_profile();

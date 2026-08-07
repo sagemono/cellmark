@@ -7,6 +7,8 @@
 #include "eib_benchmark.h"
 
 extern uint64_t spu_dma_get_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t queue_depth, uint32_t chunk_size);
+extern uint64_t spu_dma_getput_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t queue_depth, uint32_t chunk_size);
+extern uint32_t spu_dma_ring_ls_offset(void);
 
 #define EIB_CHUNK_SIZE 16384u
 
@@ -35,7 +37,11 @@ int main(uint64_t arg_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
 
     partner_ls_ea = (uint64_t)SYS_SPU_THREAD_BASE_LOW + (uint64_t)ls_params.partner_idx * (uint64_t)SYS_SPU_THREAD_OFFSET;
 
-    bytes = spu_dma_get_kernel(partner_ls_ea, ls_params.window_size, ls_params.iterations, ls_params.queue_depth, EIB_CHUNK_SIZE);
+    if (ls_params.direction == EIB_DIR_GETPUT) {
+        bytes = spu_dma_getput_kernel(partner_ls_ea + spu_dma_ring_ls_offset(), ls_params.window_size, ls_params.iterations, ls_params.queue_depth, EIB_CHUNK_SIZE);
+    } else {
+        bytes = spu_dma_get_kernel(partner_ls_ea, ls_params.window_size, ls_params.iterations, ls_params.queue_depth, EIB_CHUNK_SIZE);
+    }
 
     ls_results.total_bytes = bytes;
     mfc_put(&ls_results, ls_params.ea_results, sizeof(eib_results_t), TAG_RESULTS, 0, 0);

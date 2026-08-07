@@ -161,20 +161,9 @@ typedef struct {
 /* autocycle sentinel */
 #define MEMTEST_AUTO_CYCLE  0xFF
 
-/* page indices */
-#define PAGE_CELL           0
-#define PAGE_PPE            1
-#define PAGE_XDR            2
-#define PAGE_DISK           3
-#define PAGE_DMA            4
-#define PAGE_EIB            5
-#define PAGE_WORKLOAD       6
-#define PAGE_BURN           7
-#define PAGE_COUNT          8
-
-/* workload benchmark indices (PAGE_WORKLOAD selector) */
+// workload benchmark indices (workload page selector)
 #define WORKLOAD_PI         0   /* BBP hex digit extraction (6-SPE parallel) */
-#define WORKLOAD_FFT        1   /* 1D radix-2 complex SP FFT (6-SPE parallel) */
+#define WORKLOAD_FFT        1   /* 1D radix-4 complex SP FFT (6-SPE parallel) */
 #define WORKLOAD_NBODY      2   /* all-pairs gravitational N-body (6-SPE parallel) */
 #define WORKLOAD_COUNT      3
 
@@ -189,15 +178,17 @@ typedef struct {
 #define PPE_BENCH_FP_SCALAR 5   /* scalar double-precision FMA (FPU) */
 #define PPE_BENCH_FXU       6   /* fixed-point integer add throughput (FXU) */
 #define PPE_BENCH_SMT       7   /* TH0+TH1 SMT scaling (same-unit + cross-unit) */
-#define PPE_BENCH_COUNT     8
+#define PPE_BENCH_STORE     8   /* store-path BW: stvx/std streams + dcbz128 fill */
+#define PPE_BENCH_PGSZ      9   /* 64K vs 1M page: 8MB chase + stream (ERAT/TLB cost) */
+#define PPE_BENCH_COUNT     10
 
-/* DMA benchmark indices (PAGE_DMA selector) */
+/* DMA benchmark indices (dma page selector) */
 #define DMA_BENCH_GET       0
 #define DMA_BENCH_PUT       1
 #define DMA_BENCH_SIZESWEEP 2   /* auto-sweep GET chunk size 256B..16KB */
 #define DMA_BENCH_COUNT     3
 
-/* EIB benchmark indices (PAGE_EIB selector) */
+/* EIB benchmark indices (fabric page selector) */
 #define EIB_BENCH_PAIRS         0   /* 0<->1, 2<->3, 4<->5: 3 disjoint LS-LS pairs */
 #define EIB_BENCH_HOTSPOT       1   /* SPEs 1..5 all read from SPE 0; SPE 0 idle */
 #define EIB_BENCH_HOTSPOT_SWEEP 2   /* auto-sweep active-reader count 1..5 */
@@ -205,7 +196,8 @@ typedef struct {
 #define EIB_BENCH_ATOMIC        4   /* 2-SPE atomic-cache getllar/putllc ping-pong */
 #define EIB_BENCH_MBOX          5   /* PPE <-> SPE mailbox ping-pong */
 #define EIB_BENCH_BRANCH        6   /* SPE branch-hint hbr effectiveness */
-#define EIB_BENCH_COUNT         7
+#define EIB_BENCH_SATURATE      7   /* sweep all 15 pair matchings + 2 ring cycles, then GET+PUT on the winner */
+#define EIB_BENCH_COUNT         8
 
 /* PPE peak: 1 vmaddfp/cyc * 4 lanes * 2 ops = 8 GFLOPS/GHz (single PPE core) */
 #define PEAK_PPE_VMX        8.0f

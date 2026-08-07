@@ -116,7 +116,7 @@ The fix is `hbrr branch_label, target_label`. A hint instruction that updates th
 I tried adding hbrr at the top of each loop body, but the assembler refused:
 
 ```
-spu/spu_fma_kernel.S:38: Error: Relocation doesn't fit. (relocation value = 0xc08)
+spu/spu_fma_kernel.spu:38: Error: Relocation doesn't fit. (relocation value = 0xc08)
 ```
 
 The reason is in the SPU ISA encoding: **`hbrr` encodes the branch offset in a 9-bit signed field**, capping the hint→branch distance at ±256 instructions (±1024 bytes). Our loop bodies range 416–1152 instructions. Placing`hbrr` before `.rept` leaves the `brnz` out of range from any of them.
@@ -134,7 +134,7 @@ Documented in source comments for posterity; future work if someone wants the la
 
 ## 5. The fix that mattered
 
-`spu_recip_kernel.S` lines 149–160: replace six `nop` (even-pipe NOP) with `lnop` (odd-pipe NOP):
+`spu_recip_kernel.spu` lines 149–160: replace six `nop` (even-pipe NOP) with `lnop` (odd-pipe NOP):
 
 ```diff
 +        /* and is even pipe; pair with lnop (odd) to dual issue */
@@ -185,7 +185,48 @@ The +6.94% on recip lands within the predicted 7–8% range from disasm-counting
 
 ---
 
-## 8. Sources
+## 8. The v2.2 re-audit: the mirror bug, the DP answer, and hbrr shipped
+
+Everything in §1–7 stood for two releases. A second audit against the *Cell Hardware* document (SPE Users Manual §5.3, the per-opcode class/pipeline table) found that §3 and §7 both stopped one step short. All numbers below measured on the DECR-1000A at stock 3.2 GHz over the autobench TTY harness.
+
+### 8.1 frest/frsqest are odd-pipe: the mirror of the v2.0 bug
+
+The v2.0 fix replaced six even-pipe `nop`s after even-pipe `and`s with `lnop`s. The estimate blocks had the same bug mirrored: **`frest` and `frsqest` are class SH — odd pipe, 4 cycles** (same class as `shufb`), and they were paired with `lnop`, which is also odd-pipe. Two odd-pipe instructions never dual-issue, so all 12 estimate pairs per `.rept` serialised: 24 cycles where 12 would do.
+
+On top of that, `fi` is class FI at **7 cycles**, not the 6 the kernel comments assumed, so both fi-consumer blocks placed exactly 6 pairs downstream stalled a cycle.
+
+The fix restructures the block so recip and rsqrt stages interleave (estimates lead with even-pipe `nop`s in front, every fi consumer sits >=12 cycles downstream), the loop decrement rides the first free even slot, and the branch is hinted. 67 cycles per block - 66 issue cycles plus one structural-hazard stall that no stage order avoids: the manual (§3.1.4.3) forbids an SP-class instruction from issuing in the cycle directly after an FI-class instruction (they share the FPU operand latch and result bus), and the first fnms necessarily follows the last fi. Same instruction counts, same OPS accounting.
+
+### 8.2 The DP FMA mystery is closed - it was the lnops
+
+§3.3 measured a ~9-cycle DFMA cadence against the documented 7 and speculated about longer stalls on early silicon. Wrong. The kernel paired every `dfma` with an `lnop`; issue is in-order, so during the 6-cycle even-pipe stall the next pair cannot issue anyway - the lnop buys nothing and costs its own issue slot on a pipeline that restarts issue one instruction at a time. Deleting all 208 lnops (back-to-back dfmas, `(ai, hbrr)` as the only non-dfma pair) restored the documented cadence:
+
+```
+DP FMA:  8.72 -> 10.06 GFLOPS   (79% -> 91.7% of the 10.97 peak)
+```
+
+The §2.1.2 PMU finding (DUAL=17, pipes out of phase) still stands - DFMA genuinely cannot dual-issue with itself. The unexplained *gap* was never the silicon; it was filler instructions serialising against the stall.
+
+### 8.3 hbrr: worth it after all
+
+§4 estimated ~3%/kernel and declined. With the loop bodies macro-split so the hint lands inside the 9-bit range (<=256 insns before the branch), the decrement folded into a free slot, and the final branch pair-issued with the last even op where alignment allows, the branch overhead all but disappears. No measured-op counts changed.
+
+### 8.4 Headline numbers (stock 3.2 GHz, DECR-1000A)
+
+| Kernel        | v2.0.0 | v2.2  | Δ       | % of peak |
+|---------------|--------|-------|---------|-----------|
+| SP FMA        | 134.8  | **141.5** | +4.8%  | 92.1% |
+| DP FMA        | 8.7    | **10.1**  | +15.4% | 91.7% |
+| INT MUL       | 130.1  | **141.2** | +8.2%  | 91.9% |
+| Recip/Rsqrt   | 56.4   | **69.7**  | +23.5% | 90.7% |
+| Shuffle       | 68.4   | **70.6**  | +2.9%  | 92.0% |
+| Dual-Issue    | 202.1  | **211.1** | +4.2%  | 91.6% |
+
+All six kernels now sit inside a 90.7–92.1% band. The remaining ~8% is per-batch DMA writeback, the mailbox stop-poll, and thread-group scheduling - harness, not kernel. The cycle models cross-validate: SP FMA's issue-cycle count predicts 153.0 GFLOPS and measures 141.5 (92.4%); recip's 67-cycle block model predicts 75.4 GOPS and measures 69.7 (92.4%). Two independent kernels landing on the same harness factor to three digits means the per-cycle accounting is exact. §7's open questions are closed.
+
+---
+
+## 9. Sources
 
 - Cell Broadband Engine SPU Instruction Set Architecture v1.2 - The authoritative reference for instruction pipe assignment, latency, throughput, and `hbrr`/`hbra`/`hbr` encoding constraints.
 - SPE Programming Tutorial - Section on SPU pipeline and dual-issue rules.

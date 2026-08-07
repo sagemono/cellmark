@@ -1,8 +1,10 @@
 /*
- * spu_int_kernel.S integer multiply add stress loop
+ * spu_int_kernel.spu integer multiply add stress loop
  *
  * Uses mpya (multiply and add, 16-bit * 16-bit + 32-bit, 4-way SIMD).
  * 7 chains to hide the 7 cycle latency. 32x unrolled = 224 mpya per iter.
+ *
+ * hbrr sits 251 insns before the brnz; loop decrement issues at the top so the brnz dual-issues with the last mpya
  *
  * OPS accounting:
  *   each mpya = 4 lanes * 2 ops (mul+add) = 8 OPS
@@ -16,6 +18,23 @@
         .global spu_stress_int_kernel
         .type   spu_stress_int_kernel, @function
         .balign 8
+
+.macro int_group7
+        mpya    $2, $2, $70, $71
+        lnop
+        mpya    $3, $3, $70, $71
+        lnop
+        mpya    $4, $4, $70, $71
+        lnop
+        mpya    $5, $5, $70, $71
+        lnop
+        mpya    $6, $6, $70, $71
+        lnop
+        mpya    $7, $7, $70, $71
+        lnop
+        mpya    $8, $8, $70, $71
+        lnop
+.endm
 
 spu_stress_int_kernel:
         rotmi   $9, $3, -5              /* loop count = iterations / 32 */
@@ -38,8 +57,32 @@ spu_stress_int_kernel:
 
         .balign 128
 .Lint_loop:
+        ai      $9, $9, -1
+        lnop
 
-.rept 32
+.rept 14
+        int_group7
+.endr
+
+        mpya    $2, $2, $70, $71
+        hbrr    .Lint_branch, .Lint_loop
+        mpya    $3, $3, $70, $71
+        lnop
+        mpya    $4, $4, $70, $71
+        lnop
+        mpya    $5, $5, $70, $71
+        lnop
+        mpya    $6, $6, $70, $71
+        lnop
+        mpya    $7, $7, $70, $71
+        lnop
+        mpya    $8, $8, $70, $71
+        lnop
+
+.rept 16
+        int_group7
+.endr
+
         mpya    $2, $2, $70, $71
         lnop
         mpya    $3, $3, $70, $71
@@ -53,10 +96,7 @@ spu_stress_int_kernel:
         mpya    $7, $7, $70, $71
         lnop
         mpya    $8, $8, $70, $71
-        lnop
-.endr
-
-        ai      $9, $9, -1
+.Lint_branch:
         brnz    $9, .Lint_loop
 
         /* reduce */

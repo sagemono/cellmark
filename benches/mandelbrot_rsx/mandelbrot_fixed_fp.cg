@@ -1,0 +1,44 @@
+#define LOOP_MAX 255
+
+float smooth_tri(float x)
+{
+    float fr = frac(x);
+    float u  = 2.0 * fr - 1.0;
+    return 1.0 - u * u;
+}
+
+void main(
+    float2 uv : TEXCOORD0,
+
+    uniform float2 center,
+    uniform float2 halfSize,
+    uniform float4 palPhases,
+    uniform float4 palAmps,
+
+    out float4 oColor : COLOR)
+{
+    float2 cf = center + uv * halfSize;
+    float max_it = min(palAmps.w, (float)LOOP_MAX);
+
+    float2 z = float2(0.0, 0.0);
+    float2 c = cf;
+    float iter_f = 0.0;
+    int j;
+    for (j = 0; j < LOOP_MAX; j++) {
+        float zr2 = z.x * z.x;
+        float zi2 = z.y * z.y;
+        iter_f += step(zr2 + zi2, 4.0);
+        z = float2(zr2 - zi2 + c.x, 2.0 * z.x * z.y + c.y);
+    }
+    iter_f = min(iter_f, max_it);
+
+    float phase  = iter_f * (1.0 / 32.0) + palPhases.w;
+    float r = palAmps.x * smooth_tri(phase + palPhases.x);
+    float g = palAmps.y * smooth_tri(phase + palPhases.y);
+    float b = palAmps.z * smooth_tri(phase + palPhases.z);
+
+    float in_set = step(max_it, iter_f);
+    float3 rgb   = lerp(float3(r, g, b), float3(0.0, 0.0, 0.0), in_set);
+
+    oColor = float4(rgb, 1.0);
+}

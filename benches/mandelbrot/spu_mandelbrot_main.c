@@ -78,7 +78,6 @@ static void compute_row(uint32_t *out, float re_min, float dre, float ci, uint32
     vfloat   vdre   = spu_splats(dre);
     vfloat   v4     = spu_splats(4.0f);
     vfloat   v2     = spu_splats(2.0f);
-    vuint    v1u    = spu_splats(1u);
     vuint    vmax   = spu_splats(max_iter);
     vfloat   vci    = spu_splats(ci);
     vfloat   vremin = spu_splats(re_min);
@@ -147,32 +146,26 @@ static void compute_row(uint32_t *out, float re_min, float dre, float ci, uint32
                 amA = spu_and(amA, insA);
                 amB = spu_and(amB, insB);
 
-                iterA = spu_add(iterA, spu_and(amA, v1u));
-                iterB = spu_add(iterB, spu_and(amB, v1u));
+                // alive mask is 0/-1: subtract to count
+                iterA = spu_sub(iterA, amA);
+                iterB = spu_sub(iterB, amB);
 
-                vfloat nzrA = spu_add(spu_sub(zr2A, zi2A), vcrA);
-                vfloat nzrB = spu_add(spu_sub(zr2B, zi2B), vcrB);
-                vfloat nziA = spu_madd(v2, spu_mul(zrA, ziA), vci);
-                vfloat nziB = spu_madd(v2, spu_mul(zrB, ziB), vci);
-                zrA = spu_sel(zrA, nzrA, amA);
-                zrB = spu_sel(zrB, nzrB, amB);
-                ziA = spu_sel(ziA, nziA, amA);
-                ziB = spu_sel(ziB, nziB, amB);
+                // escaped lanes keep iterating on garbage: SPU SP saturates (no inf/nan) and the am chain is sticky, so no freeze selects are needed
+                vfloat zrziA = spu_mul(zrA, ziA);
+                vfloat zrziB = spu_mul(zrB, ziB);
+                zrA = spu_add(spu_sub(zr2A, zi2A), vcrA);
+                zrB = spu_add(spu_sub(zr2B, zi2B), vcrB);
+                ziA = spu_madd(v2, zrziA, vci);
+                ziB = spu_madd(v2, zrziB, vci);
             }
             any_alive = spu_extract(spu_gather(spu_or(amA, amB)), 0);
         }
 
+        // count executed iterations only; the analytic pretrap credits max_iter for coloring but did no pipeline work
+        local_iters += (uint64_t)spu_extract(iterA, 0) + (uint64_t)spu_extract(iterA, 1) + (uint64_t)spu_extract(iterA, 2) + (uint64_t)spu_extract(iterA, 3) + (uint64_t)spu_extract(iterB, 0) + (uint64_t)spu_extract(iterB, 1) + (uint64_t)spu_extract(iterB, 2) + (uint64_t)spu_extract(iterB, 3);
+
         iterA = spu_sel(iterA, vmax, pre_in_setA);
         iterB = spu_sel(iterB, vmax, pre_in_setB);
-
-        local_iters += (uint64_t)spu_extract(iterA, 0)
-                     + (uint64_t)spu_extract(iterA, 1)
-                     + (uint64_t)spu_extract(iterA, 2)
-                     + (uint64_t)spu_extract(iterA, 3)
-                     + (uint64_t)spu_extract(iterB, 0)
-                     + (uint64_t)spu_extract(iterB, 1)
-                     + (uint64_t)spu_extract(iterB, 2)
-                     + (uint64_t)spu_extract(iterB, 3);
 
         vuint argbA = colorize_simd(iterA, vmax, vpr, vpg, vpb, var, vag, vab, vhue);
         vuint argbB = colorize_simd(iterB, vmax, vpr, vpg, vpb, var, vag, vab, vhue);

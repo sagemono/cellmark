@@ -1,0 +1,57 @@
+#define LOOP_MAX 255
+
+float smooth_tri(float x)
+{
+    float fr = frac(x);
+    float u  = 2.0 * fr - 1.0;
+    return 1.0 - u * u;
+}
+
+void main(
+    float2 uv : TEXCOORD0,
+
+    uniform float2 center,
+    uniform float2 halfSize,
+    uniform float4 palPhases,
+    uniform float4 palAmps,
+
+    out float4 oColor : COLOR)
+{
+    float2 cf = center + uv * halfSize;
+
+    float cxq    = cf.x - 0.25;
+    float ci_sq  = cf.y * cf.y;
+    float q      = cxq * cxq + ci_sq;
+    float cxp1   = cf.x + 1.0;
+    float bulb_d = cxp1 * cxp1 + ci_sq;
+
+    // palAmps.w carries max_iter (64/128/256), clamped by LOOP_MAX
+    float max_it = min(palAmps.w, (float)LOOP_MAX);
+    int i = (int)max_it;
+
+    if (q * (q + cxq) < 0.25 * ci_sq || bulb_d < 0.0625) {
+    } else {
+        half2 z = half2(0.0h, 0.0h);
+        half2 c = half2(cf);
+        int j;
+        for (j = 0; j < LOOP_MAX; j++) {
+            if ((float)j >= max_it) break;
+            half zr2 = z.x * z.x;
+            half zi2 = z.y * z.y;
+            if (zr2 + zi2 > 4.0h) { i = j; break; }
+            z = half2(zr2 - zi2 + c.x, 2.0h * z.x * z.y + c.y);
+        }
+    }
+
+
+    float iter_f = (float)i;
+    float phase  = iter_f * (1.0 / 32.0) + palPhases.w;
+    float r = palAmps.x * smooth_tri(phase + palPhases.x);
+    float g = palAmps.y * smooth_tri(phase + palPhases.y);
+    float b = palAmps.z * smooth_tri(phase + palPhases.z);
+
+    float in_set = step(max_it, iter_f);
+    float3 rgb   = lerp(float3(r, g, b), float3(0.0, 0.0, 0.0), in_set);
+
+    oColor = float4(rgb, 1.0);
+}

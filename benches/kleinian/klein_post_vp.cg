@@ -1,0 +1,12 @@
+// parts of this benchmark are derrived of others' work, see LICENSE under this directory
+// https://github.com/mschilder123/boxplorer2
+
+void main(
+    float2 position : POSITION,
+
+    out float4 oPosition : POSITION,
+    out float2 oUV       : TEXCOORD0)
+{
+    oPosition = float4(position, 0.0, 1.0);
+    oUV       = position;
+}

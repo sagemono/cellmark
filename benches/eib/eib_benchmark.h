@@ -6,6 +6,7 @@
 #include "pmu.h"
 
 #define EIB_DIR_GET     0
+#define EIB_DIR_GETPUT  2
 
 #define EIB_NUM_SPES        6
 #define EIB_WINDOW_SIZE     131072u
@@ -50,6 +51,19 @@ typedef struct {
 } eib_nxn_summary_t;
 
 const eib_nxn_summary_t *eib_get_nxn_summary(void);
+
+#define EIB_SAT_MATCHINGS   15
+#define EIB_SAT_CONFIGS     17
+typedef struct {
+    float    mbps[EIB_SAT_CONFIGS];
+    uint32_t runs[EIB_SAT_CONFIGS];
+    float    getput_mbps;
+    uint32_t getput_runs;
+    int      best_idx;
+    int      active_idx;        // -1 = getput phase
+} eib_sat_summary_t;
+
+const eib_sat_summary_t *eib_get_sat_summary(void);
 
 void eib_benchmark_init(uint64_t timebase_freq);
 

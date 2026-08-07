@@ -1,9 +1,17 @@
 /*
- * spu_dp_fma_kernel.S double precision FMA stress loop
+ * spu_dp_fma_kernel.spu double precision FMA stress loop
  *
  * 13 chains to hide the 13 cycle DP FMA latency (6-cycle stall + 7-cycle).
  * 16x unrolled = 208 DFMA per iteration.
  * 2-way SIMD: each DFMA operates on 2 x float64.
+ *
+ * no lnop filler: "No instructions are dual issued with [DP class] instructions, and no instructions of any kind are issued for six cycles after a DP class instruction is issued" (SPE Users Manual 3.1.4.3)
+ * 
+ * an lnop between two dfmas therefore only adds its ownissue cycle on top of the 7 cycle cadence
+ * 
+ * back to back dfmas run at the hardware's native rate, which is the quantity measured
+ * 
+ * the (ai, hbrr) pair at the top covers loop control and the branch hint in one cycle (208 insn body fits the 9 bit hint range)
  *
  * flops accounting:
  *   each DFMA = 2 lanes * 2 ops (mul+add) = 4 FLOPS
@@ -80,37 +88,26 @@ spu_stress_dp_fma_kernel:
 
         .balign 128
 .Ldp_loop:
+        ai      $40, $40, -1
+        hbrr    .Ldp_branch, .Ldp_loop
 
 .rept 16
         dfma    $2, $70, $71
-        lnop
         dfma    $3, $70, $71
-        lnop
         dfma    $4, $70, $71
-        lnop
         dfma    $5, $70, $71
-        lnop
         dfma    $6, $70, $71
-        lnop
         dfma    $7, $70, $71
-        lnop
         dfma    $8, $70, $71
-        lnop
         dfma    $9, $70, $71
-        lnop
         dfma    $10, $70, $71
-        lnop
         dfma    $11, $70, $71
-        lnop
         dfma    $12, $70, $71
-        lnop
         dfma    $13, $70, $71
-        lnop
         dfma    $14, $70, $71
-        lnop
 .endr
 
-        ai      $40, $40, -1
+.Ldp_branch:
         brnz    $40, .Ldp_loop
 
         /* reduce to single result so gcc destroy this */
