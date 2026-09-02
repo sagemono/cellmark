@@ -63,6 +63,8 @@
 !/benches/branch/branch_benchmark.c
 !/benches/branch/branch_benchmark.h
 !/benches/branch/spu_branch_kernel.spu
+!/benches/branch/spu_ifetch_kernel.spu
+!/benches/branch/spu_ifetch_main.c
 !/benches/branch/spu_branch_main.c
 
 /benches/burn/*
@@ -140,8 +142,10 @@
 !/docs/adding_a_benchmark.md
 !/docs/architecture.md
 !/docs/autobench.md
+!/docs/benchmarks.md
 !/docs/disk_tuning.md
 !/docs/cell_tuning.md
+!/docs/literature.md
 !/docs/ppe_tuning.md
 !/docs/spu_tuning.md
 

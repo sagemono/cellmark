@@ -6,6 +6,7 @@
 
 extern uint64_t spu_dma_get_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t queue_depth, uint32_t chunk_size);
 extern uint64_t spu_dma_put_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t queue_depth, uint32_t chunk_size);
+extern uint64_t spu_dma_sat_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t direction, uint32_t chunk_size, uint32_t stride, uint32_t *dec_ticks_out);
 
 #define TAG_PARAMS    0
 #define TAG_RESULTS   1
@@ -29,7 +30,9 @@ int main(uint64_t arg_ea, uint64_t arg2, uint64_t arg3, uint64_t arg4)
     mfc_get(&ls_params, arg_ea, sizeof(dma_params_t), TAG_PARAMS, 0, 0);
     dma_wait(TAG_PARAMS);
 
-    if (ls_params.direction == DMA_DIR_PUT) {
+    if (ls_params.mode == 1u) {
+        bytes = spu_dma_sat_kernel(ls_params.ea_test_region, ls_params.window_size, ls_params.iterations, ls_params.direction, ls_params.chunk_size, ls_params.stride, &ls_results.dec_ticks);
+    } else if (ls_params.direction == DMA_DIR_PUT) {
         bytes = spu_dma_put_kernel(ls_params.ea_test_region, ls_params.window_size, ls_params.iterations, ls_params.queue_depth, ls_params.chunk_size);
     } else {
         bytes = spu_dma_get_kernel(ls_params.ea_test_region, ls_params.window_size, ls_params.iterations, ls_params.queue_depth, ls_params.chunk_size);

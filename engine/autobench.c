@@ -79,8 +79,13 @@ static const ab_step_t g_steps[] = {
     { "fabric", "fabric.atomic",  "fabric", EIB_BENCH_ATOMIC,  2.0f, 6.0f },
     { "fabric", "fabric.mbox",    "fabric", EIB_BENCH_MBOX,    2.0f, 6.0f },
     { "fabric", "fabric.branch",  "fabric", EIB_BENCH_BRANCH,  2.0f, 5.0f },
+    { "fabric", "fabric.ifetch",  "fabric", EIB_BENCH_IFETCH,  2.0f, 8.0f },
     { "dma", "dma.get", "dma", DMA_BENCH_GET, 2.0f, 6.0f },
     { "dma", "dma.put", "dma", DMA_BENCH_PUT, 2.0f, 6.0f },
+    { "dma", "dma.saturate", "dma", DMA_BENCH_SATURATE, 2.0f, 20.0f },
+    { "dma", "dma.wset", "dma", DMA_BENCH_WSET, 2.0f, 20.0f },
+    { "dma", "dma.pgsz", "dma", DMA_BENCH_PGSZ, 2.0f, 20.0f },
+    { "dma", "dma.stride", "dma", DMA_BENCH_STRIDE, 2.0f, 25.0f },
     { "burn", "burn", "burn", -1, 5.0f, 25.0f },
     { "score", "score.pi",     "workload",   WORKLOAD_PI,    1.6f, 6.4f },
     { "score", "score.fft",    "workload",   WORKLOAD_FFT,   1.0f, 8.0f },
@@ -327,16 +332,59 @@ static void report_step(double dt)
         } else if (s->variant == EIB_BENCH_MBOX) {
             const mbox_results_summary_t *r = mbox_get_results();
             ab_out("AUTOBENCH result id=%s ns_roundtrip=%.0f\n", id, r->ns_per_roundtrip);
+        } else if (s->variant == EIB_BENCH_IFETCH) {
+            const ifetch_results_summary_t *r = ifetch_get_results();
+            ab_out("AUTOBENCH result id=%s even=%.3f odd=%.3f dual=%.3f hbrp=%.3f hbrp_gain=%.3f\n", id,
+                   r->even_cpi, r->odd_cpi, r->dual_cpi, r->hbrp_cpi,
+                   r->hbrp_cpi > 0.0f ? r->odd_cpi / r->hbrp_cpi : 0.0f);
         } else {
             const branch_results_summary_t *r = branch_get_results();
             ab_out("AUTOBENCH result id=%s hinted=%.1f unhinted=%.1f penalty=%.1f speedup=%.2f\n", id, r->hinted_cyc_per_iter, r->unhinted_cyc_per_iter, r->mispredict_penalty_cyc, r->speedup);
         }
     } else if (strcmp(s->module_id, "dma") == 0) {
-        const dma_results_summary_t *r = dma_get_results();
-        if (s->variant == DMA_BENCH_GET)
-            ab_out("AUTOBENCH result id=%s gbps=%.2f\n", id, r->get_mbps / 1000.0f);
-        else
-            ab_out("AUTOBENCH result id=%s gbps=%.2f\n", id, r->put_mbps / 1000.0f);
+        if (s->variant == DMA_BENCH_SATURATE) {
+            const dma_sat_summary_t *r = dma_get_sat_summary();
+            static const char *dn[DMA_SAT_DIRS] = { "get", "put", "getput" };
+            int d, n;
+            ab_out("AUTOBENCH result id=%s get6=%.2f put6=%.2f getput6=%.2f\n", id, r->mbps[0][DMA_SAT_MAX_SPES - 1] / 1000.0f, r->mbps[1][DMA_SAT_MAX_SPES - 1] / 1000.0f, r->mbps[2][DMA_SAT_MAX_SPES - 1] / 1000.0f);
+            for (d = 0; d < DMA_SAT_DIRS; d++) {
+                ab_out("AUTOBENCH info id=%s %s=", id, dn[d]);
+                for (n = 0; n < DMA_SAT_MAX_SPES; n++)
+                    ab_out("%.2f%s", r->mbps[d][n] / 1000.0f, n < DMA_SAT_MAX_SPES - 1 ? "," : "\n");
+            }
+        } else if (s->variant == DMA_BENCH_STRIDE) {
+            const dma_stride_summary_t *r = dma_get_stride_summary();
+            int n;
+            ab_out("AUTOBENCH result id=%s get128=%.2f get2048=%.2f get2176=%.2f ratio=%.3f\n", id, r->get_mbps[0] / 1000.0f, r->get_mbps[4] / 1000.0f, r->get_mbps[6] / 1000.0f, r->get_mbps[0] > 0.0f ? r->get_mbps[4] / r->get_mbps[0] : 0.0f);
+            ab_out("AUTOBENCH info id=%s strides=", id);
+            for (n = 0; n < DMA_STRIDE_COUNT; n++)
+                ab_out("%u%s", (unsigned)dma_stride_values[n], n < DMA_STRIDE_COUNT - 1 ? "," : "\n");
+            ab_out("AUTOBENCH info id=%s get=", id);
+            for (n = 0; n < DMA_STRIDE_COUNT; n++)
+                ab_out("%.2f%s", r->get_mbps[n] / 1000.0f, n < DMA_STRIDE_COUNT - 1 ? "," : "\n");
+            ab_out("AUTOBENCH info id=%s put=", id);
+            for (n = 0; n < DMA_STRIDE_COUNT; n++)
+                ab_out("%.2f%s", r->put_mbps[n] / 1000.0f, n < DMA_STRIDE_COUNT - 1 ? "," : "\n");
+        } else if (s->variant == DMA_BENCH_PGSZ) {
+            const dma_pgsz_summary_t *r = dma_get_pgsz_summary();
+            ab_out("AUTOBENCH result id=%s get64k=%.2f get1m=%.2f put64k=%.2f put1m=%.2f ratio_get=%.3f ratio_put=%.3f\n", id, r->get64k / 1000.0f, r->get1m / 1000.0f, r->put64k / 1000.0f, r->put1m / 1000.0f, r->get64k > 0.0f ? r->get1m / r->get64k : 0.0f, r->put64k > 0.0f ? r->put1m / r->put64k : 0.0f);
+        } else if (s->variant == DMA_BENCH_WSET) {
+            const dma_wset_summary_t *r = dma_get_wset_summary();
+            int n;
+            ab_out("AUTOBENCH result id=%s get16m=%.2f get32m=%.2f put16m=%.2f put32m=%.2f\n", id, r->get_mbps[3] / 1000.0f, r->get_mbps[4] / 1000.0f, r->put_mbps[3] / 1000.0f, r->put_mbps[4] / 1000.0f);
+            ab_out("AUTOBENCH info id=%s get=", id);
+            for (n = 0; n < DMA_WSET_COUNT; n++)
+                ab_out("%.2f%s", r->get_mbps[n] / 1000.0f, n < DMA_WSET_COUNT - 1 ? "," : "\n");
+            ab_out("AUTOBENCH info id=%s put=", id);
+            for (n = 0; n < DMA_WSET_COUNT; n++)
+                ab_out("%.2f%s", r->put_mbps[n] / 1000.0f, n < DMA_WSET_COUNT - 1 ? "," : "\n");
+        } else {
+            const dma_results_summary_t *r = dma_get_results();
+            if (s->variant == DMA_BENCH_GET)
+                ab_out("AUTOBENCH result id=%s gbps=%.2f\n", id, r->get_mbps / 1000.0f);
+            else
+                ab_out("AUTOBENCH result id=%s gbps=%.2f\n", id, r->put_mbps / 1000.0f);
+        }
     } else if (strcmp(s->module_id, "burn") == 0) {
         const burn_results_summary_t *r = burn_get_results();
         ab_out("AUTOBENCH result id=%s score=%.1f spe_gf=%.1f xdr=%.2f eib=%.1f\n", id, r->saturation_score, r->spe_compute_gflops, r->xdr_gbps, r->eib_gbps);

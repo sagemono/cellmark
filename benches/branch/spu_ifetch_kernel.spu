@@ -1,0 +1,119 @@
+
+// 4x 512 isnt loop bodies, all far past the line buffer so fetch has to stream
+
+//   even     512 independent even-pipe ai - no LS data traffic
+//   odd      512 independent odd-pipe  lqd - LS port saturated
+//   dual     256 ai + 256 lqd, strictly - dual issue, half traffic
+//            alternating from an 8-byte boundary so pipe-0 lands on even word addresses
+
+//   odd_hbrp 496 lqd + 16 hbrp, one hbrp at - same traffic as odd,
+//            each 128-byte line boundary fetch slot reserved
+
+// registers rotate so nothing carries a RAW chain: ai is 2-cycle, so 8 independent accumulators keep the even pipe fed at 1/cycle 
+
+// loads all target 0($1), the live stack frame, always a valid 16 byte-aligned LS address into 8 different destinations, so they are independent too
+
+// $3 = iterations, returns in $3.
+
+.text
+
+.global spu_ifetch_even_kernel
+.type   spu_ifetch_even_kernel, @function
+.balign 128
+spu_ifetch_even_kernel:
+        ori     $40, $3, 0
+        .balign 128
+.Lie_loop:
+        .rept 64
+        ai      $20, $20, 1
+        ai      $21, $21, 1
+        ai      $22, $22, 1
+        ai      $23, $23, 1
+        ai      $24, $24, 1
+        ai      $25, $25, 1
+        ai      $26, $26, 1
+        ai      $27, $27, 1
+        .endr
+        ai      $40, $40, -1
+        brnz    $40, .Lie_loop
+        ori     $3, $40, 0
+        bi      $0
+        .size   spu_ifetch_even_kernel, .-spu_ifetch_even_kernel
+
+
+.global spu_ifetch_odd_kernel
+.type   spu_ifetch_odd_kernel, @function
+.balign 128
+spu_ifetch_odd_kernel:
+        ori     $40, $3, 0
+        .balign 128
+.Lio_loop:
+        // single destination, matching the hbrp variant exactly so the only difference between the two is the 16 hbrp
+        
+        // repeated writes to one register do not stall: 
+        // the SPU is IO with IO writeback and no renaming so a WAW carries no hazard
+
+        .rept 64
+        lqd     $10, 0($1)
+        lqd     $10, 0($1)
+        lqd     $10, 0($1)
+        lqd     $10, 0($1)
+        lqd     $10, 0($1)
+        lqd     $10, 0($1) // 
+        lqd     $10, 0($1)
+        lqd     $10, 0($1)
+        .endr
+        ai      $40, $40, -1
+        brnz    $40, .Lio_loop
+        ori     $3, $40, 0
+        bi      $0
+        .size   spu_ifetch_odd_kernel, .-spu_ifetch_odd_kernel
+
+
+
+.global spu_ifetch_dual_kernel
+.type   spu_ifetch_dual_kernel, @function
+.balign 128
+spu_ifetch_dual_kernel:
+        ori     $40, $3, 0
+        .balign 128
+.Lid_loop:
+        .rept 64
+        ai      $20, $20, 1
+        lqd     $10, 0($1)
+        ai      $21, $21, 1
+        lqd     $11, 0($1)
+        ai      $22, $22, 1
+        lqd     $12, 0($1)
+        ai      $23, $23, 1
+        lqd     $13, 0($1)
+        .endr
+        ai      $40, $40, -1
+        brnz    $40, .Lid_loop
+        ori     $3, $40, 0
+        bi      $0
+        .size   spu_ifetch_dual_kernel, .-spu_ifetch_dual_kernel
+
+
+.global spu_ifetch_odd_hbrp_kernel
+.type   spu_ifetch_odd_hbrp_kernel, @function
+.balign 128
+spu_ifetch_odd_hbrp_kernel:
+        ori     $40, $3, 0
+        .balign 128
+.Lih_loop:
+        // 16 blocks of exactly 32 instructions: hbrp lands on every 128 byte line boundary
+        
+        // which is where a fully load bound stream leaves fetch no free LS slot
+        //
+        .rept 16
+        hbrp
+        .rept 31
+        lqd     $10, 0($1)
+        .endr
+        .endr
+        ai      $40, $40, -1
+        brnz    $40, .Lih_loop
+        ori     $3, $40, 0
+        bi      $0
+        .size   spu_ifetch_odd_hbrp_kernel, .-spu_ifetch_odd_hbrp_kernel

@@ -33,7 +33,8 @@ void render_eib_stats(double elapsed)
         "Atomic cache ping-pong (2 SPE getllar/putllc)",
         "Mailbox ping-pong (PPE <-> SPE)",
         "SPE branch hint (hbrr) effectiveness",
-        "Saturate (matching sweep + GET+PUT)"
+        "Saturate (matching sweep + GET+PUT)",
+        "SPU instruction fetch (512-insn bodies)"
     };
 
     hours  = (int)elapsed / 3600;
@@ -181,6 +182,14 @@ void render_eib_stats(double elapsed)
         } else if (br->last_err_step != 0) {
             snprintf(buf, sizeof(buf), "Branch hint:        FAILED step=%d  code=0x%08x", br->last_err_step, (unsigned)br->last_err_code);
             cellDbgFontConsolePrintf(dbg_console, "%s\n\n", buf);
+        }
+    }
+    {
+        const ifetch_results_summary_t *ir = ifetch_get_results();
+        if (ir->runs > 0) {
+            snprintf(buf, sizeof(buf), "Instruction fetch:  even=%.3f  odd=%.3f  dual=%.3f  odd+hbrp=%.3f cyc/insn   runs=%u", ir->even_cpi, ir->odd_cpi, ir->dual_cpi, ir->hbrp_cpi, ir->runs);
+            cellDbgFontConsolePrintf(dbg_console, "%s\n", buf);
+            cellDbgFontConsolePrintf(dbg_console, "  512-insn bodies, one SPE. odd = all lqd (LS port saturated); hbrp reserves a fetch slot per 128 B line\n\n");
         }
     }
     {

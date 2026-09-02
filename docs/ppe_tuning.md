@@ -441,7 +441,7 @@ Cellmark's six-SPU SP FMA result lands at ~134 GFLOPS combined, which is more th
 - [psdevwiki](https://www.psdevwiki.com/ps3/LV2_Functions_and_Syscalls#sys_ppu_thread_Syscalls) - full LV2 syscall table including the privilege flags (`dbg`, `root`) and the 3071..3199 privileged priority band. Used in §4.5 to rule out every PPU-thread syscall as a route to influence hardware dispatch.
 - `ppu_thread.h` - public SDK header showing the priority range cap at 3071 (line 89) and the absence of any hardware-affinity flag in `sys_ppu_thread_create`'s flags argument (lines 91–99: only `JOINABLE` and `INTERRUPT`).
 - C_and_Cpp_Language_Extension-Specifications_e.htm - Tables 112–114, the `__cctpl`/`__cctpm`/`__cctph` intrinsics with the load-bearing "*has no effect on Cell OS Lv-2*" note.
-- [Maximizing the power of the Cell Broadband Engine: 25 tips to optimal application performance](https://arcb.csc.ncsu.edu/~mueller/cluster/ps3/25tips.pdf) - Tip 3 (VMX FMA latency), Tip 5 (`vec_dst` is a no-op, use `dcbt`), Tip 6 (microcoded ops stall both SMT threads), Tip 21 (`__builtin_expect`).
+- [Maximizing the power of the Cell Broadband Engine: 25 tips to optimal application performance](https://arcb.csc.ncsu.edu/~mueller/cluster/ps3/25tips.pdf) - Tip 3 (SP vs DP, and PPE/SPE data-type differences), Tip 5 (`vec_dst` is a no-op, use `dcbt`), Tip 6 (microcoded ops stall both SMT threads), Tip 21 (`__builtin_expect`). Note that Tip 3's FMA latency figures are SPU numbers, not PPE VMX - see [literature.md §10.1](literature.md#101-ppe_tuningmd-10---the-tip-3-citation-is-wrong).
 
 ---
 

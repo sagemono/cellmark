@@ -79,6 +79,8 @@ SPU_BENCHES: dict[str, list[str]] = {
     'mbox':    ['benches/mbox/spu_mbox_main.c'],
     'branch':  ['benches/branch/spu_branch_main.c',
                 'benches/branch/spu_branch_kernel.spu'],
+    'ifetch':  ['benches/branch/spu_ifetch_main.c',
+                'benches/branch/spu_ifetch_kernel.spu'],
     'pi':      ['benches/pi/spu_pi_main.c',
                 'benches/pi/spu_pi_kernel.c'],
     'fft':     ['benches/fft/spu_fft_main.c',

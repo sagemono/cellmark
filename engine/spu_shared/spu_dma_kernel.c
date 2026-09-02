@@ -104,6 +104,54 @@ uint32_t spu_dma_ring_ls_offset(void)
     return (uint32_t)(uintptr_t)dma_ls_ring;
 }
 
+#define DMA_SAT_TAGS    16u
+#define DMA_SAT_TAGMASK 0xFFFF0000u// 16-31
+
+uint64_t spu_dma_sat_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t direction, uint32_t chunk_size, uint32_t stride, uint32_t *dec_ticks_out)
+{
+    uint32_t window_mask = window_size - 1u;
+    uint32_t csize = clamp_chunk(chunk_size);
+    uint32_t step  = stride ? stride : csize;
+    uint32_t goff  = 0u;
+    uint32_t poff  = window_size >> 1;
+    uint32_t t0, t1;
+    uint32_t i;
+
+    spu_write_decrementer(0x7FFFFFFFu);
+    t0 = spu_read_decrementer();
+
+    if (direction == 1u) {
+        for (i = 0u; i < iterations; i++) {
+            mfc_put(dma_ls_ring[i & (DMA_MAX_QUEUE - 1u)], ea_base + poff, csize,
+                    TAG_BASE + (i & (DMA_SAT_TAGS - 1u)), 0, 0);
+            poff = (poff + step) & window_mask;
+        }
+    } else if (direction == 2u) {
+        for (i = 0u; i < iterations; i += 2u) {
+            mfc_get(dma_ls_ring[i & (DMA_MAX_QUEUE - 1u)], ea_base + goff, csize,
+                    TAG_BASE + (i & (DMA_SAT_TAGS - 1u)), 0, 0);
+            goff = (goff + step) & window_mask;
+            mfc_put(dma_ls_ring[(i + 1u) & (DMA_MAX_QUEUE - 1u)], ea_base + poff, csize,
+                    TAG_BASE + ((i + 1u) & (DMA_SAT_TAGS - 1u)), 0, 0);
+            poff = (poff + step) & window_mask;
+        }
+    } else {
+        for (i = 0u; i < iterations; i++) {
+            mfc_get(dma_ls_ring[i & (DMA_MAX_QUEUE - 1u)], ea_base + goff, csize,
+                    TAG_BASE + (i & (DMA_SAT_TAGS - 1u)), 0, 0);
+            goff = (goff + step) & window_mask;
+        }
+    }
+
+    mfc_write_tag_mask(DMA_SAT_TAGMASK);
+    (void)mfc_read_tag_status_all();
+
+    t1 = spu_read_decrementer();
+    *dec_ticks_out = t0 - t1;
+
+    return (uint64_t)iterations * (uint64_t)csize;
+}
+
 uint64_t spu_dma_getput_kernel(uint64_t ea_base, uint32_t window_size, uint32_t iterations, uint32_t queue_depth, uint32_t chunk_size)
 {
     uint32_t window_mask = window_size - 1u;

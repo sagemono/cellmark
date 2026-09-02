@@ -186,7 +186,11 @@ typedef struct {
 #define DMA_BENCH_GET       0
 #define DMA_BENCH_PUT       1
 #define DMA_BENCH_SIZESWEEP 2   /* auto-sweep GET chunk size 256B..16KB */
-#define DMA_BENCH_COUNT     3
+#define DMA_BENCH_SATURATE  3   /* get/put/getput vs SPE count, no tag wait */
+#define DMA_BENCH_WSET      4   /* working-set sweep: MFC TLB reach probe */
+#define DMA_BENCH_PGSZ      5   /* same window, 64K vs 1M backing pages */
+#define DMA_BENCH_STRIDE    6   /* XDR bank-conflict probe, 128 B transfers */
+#define DMA_BENCH_COUNT     7
 
 /* EIB benchmark indices (fabric page selector) */
 #define EIB_BENCH_PAIRS         0   /* 0<->1, 2<->3, 4<->5: 3 disjoint LS-LS pairs */
@@ -197,7 +201,8 @@ typedef struct {
 #define EIB_BENCH_MBOX          5   /* PPE <-> SPE mailbox ping-pong */
 #define EIB_BENCH_BRANCH        6   /* SPE branch-hint hbr effectiveness */
 #define EIB_BENCH_SATURATE      7   /* sweep all 15 pair matchings + 2 ring cycles, then GET+PUT on the winner */
-#define EIB_BENCH_COUNT         8
+#define EIB_BENCH_IFETCH        8   /* SPU instruction-fetch starvation probe */
+#define EIB_BENCH_COUNT         9
 
 /* PPE peak: 1 vmaddfp/cyc * 4 lanes * 2 ops = 8 GFLOPS/GHz (single PPE core) */
 #define PEAK_PPE_VMX        8.0f

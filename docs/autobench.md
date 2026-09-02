@@ -88,7 +88,7 @@ Windows are per step tuned, not uniform: the PPE bandwidth steps dwell 12 s so t
 | `kpre` | fast.on / quality.on | same frames with the RSX cone march prepass forced on |
 | `rsxmandel` | branch / fixed | RSX fragment ALU calibration, 120 fixed frames |
 | `ppe` | vmx_fma / fp_scalar / fxu / smt / l1_bw / l2_bw / l1_lat / l2_lat / store / pgsz | PPE core: issue rates, SMT scaling, cache BW/latency, store hierarchy, page size |
-| `fabric` | pairs / saturate / hotspot / atomic / mbox / branch | EIB topology sweep, contention, atomics, mailbox, SPU branch |
+| `fabric` | pairs / saturate / hotspot / atomic / mbox / branch / ifetch | EIB topology sweep, contention, atomics, mailbox, SPU branch hints and instruction fetch |
 | `dma` | get / put | MFC XDR streaming bandwidth |
 | `burn` | burn | all units saturation (inferno), 25 s steady state |
 | `score` | pi / fft / nbody / mandel / klein | the CELLMARK number (see README §7.1) |
@@ -138,7 +138,12 @@ Full suite reference run as of 2026/08/06, for future comparison. Only values li
 | fabric.atomic | 149.5 ns/bounce; FFA 7.28/6.39/5.34 Mops at 2/4/6 SPEs |
 | fabric.mbox | 11.6 us round trip |
 | fabric.branch | hinted 17 vs 29 cyc, 1.71x |
+| fabric.ifetch | cyc/insn even 1.039 / odd 1.258 / dual 0.758 / odd+hbrp 1.039 - **1.21x from hbrp on a load-bound loop** |
 | dma.get / put | 22.83 / 22.12 GB/s |
+| dma.saturate | 6 SPEs get 24.42 / put 23.60 / getput 21.53 GB/s; 1 SPE get 14.00 / put 22.62 (plateaus at 2-3 SPEs) |
+| dma.wset | flat 24.39 get / 23.60 put across 256 KB - 32 MB per-SPE window (no TLB cliff) |
+| dma.pgsz | 64K vs 1M pages ratio 1.000 both directions (no effect on sequential streaming) |
+| dma.stride | 128 B DMAs: 24.14 (16 banks) / 2.05 (1 bank, stride 2048) / 24.13 (stride 2176 control) GB/s - **11.8x bank-conflict penalty** |
 | burn | score 77.0: 113.9 GF SPE + 19.3 GB/s XDR + 86.3 GB/s EIB; PPE vmx 11.4 + fpu 4.6; atomics 2.1 Mops |
 | **score** | **CELLMARK 993** (pi 999, fft 970, nbody 1000, mandel 1008, klein 987*) |
 

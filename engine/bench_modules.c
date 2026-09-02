@@ -232,6 +232,7 @@ static void eib_tick(uint64_t tb_freq) {
     if (current_eib_bench == EIB_BENCH_ATOMIC)       atomic_run_batch(tb_freq);
     else if (current_eib_bench == EIB_BENCH_MBOX)    mbox_run_batch(tb_freq);
     else if (current_eib_bench == EIB_BENCH_BRANCH)  branch_run_batch(tb_freq);
+    else if (current_eib_bench == EIB_BENCH_IFETCH)  ifetch_run_batch(tb_freq);
     else                                              eib_run_batch(current_eib_bench, tb_freq);
 }
 static void eib_render(double e) { render_eib_stats(e); }

@@ -115,6 +115,7 @@ int main(void)
 
     {
         extern void ppe_pgsz_set_regions(void *p64k, void *p1m);
+        extern void dma_set_pgsz_regions(void *p64k, void *p1m, uint32_t size);
         sys_memory_info_t mi;
         sys_addr_t a64k = 0, a1m = 0;
         int r1, r2;
@@ -125,8 +126,10 @@ int main(void)
         r1 = sys_memory_allocate(8u * 1024u * 1024u, SYS_MEMORY_PAGE_SIZE_64K, &a64k);
         r2 = sys_memory_allocate(8u * 1024u * 1024u, SYS_MEMORY_PAGE_SIZE_1M,  &a1m);
         printf("cellmark: pgsz 64k rc=0x%08x @%08llx  1m rc=0x%08x @%08llx\n", r1, (unsigned long long)a64k, r2, (unsigned long long)a1m);
-        if (r1 == CELL_OK && r2 == CELL_OK)
+        if (r1 == CELL_OK && r2 == CELL_OK) {
             ppe_pgsz_set_regions((void *)(uintptr_t)a64k, (void *)(uintptr_t)a1m);
+            dma_set_pgsz_regions((void *)(uintptr_t)a64k, (void *)(uintptr_t)a1m, 8u * 1024u * 1024u);
+        }
 
         {
             sys_page_attr_t pa;
