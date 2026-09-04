@@ -83,6 +83,8 @@
 !/benches/cell/spu/spu_memtest.c
 !/benches/cell/spu/spu_recip_kernel.spu
 !/benches/cell/spu/spu_shuf_kernel.spu
+!/benches/cell/spu/spu_byte_kernel.spu
+!/benches/cell/spu/spu_sfx_kernel.spu
 !/benches/cell/spu/spu_stress.c
 
 /benches/disk/*

@@ -33,6 +33,8 @@ float get_peak_ops_stock(void)
     case MODE_COMPUTE_INT:   ops_per_cyc = PEAK_OPS_INT_MUL;  break;
     case MODE_COMPUTE_RECIP: ops_per_cyc = PEAK_OPS_RECIP;    break;
     case MODE_COMPUTE_SHUF:  ops_per_cyc = PEAK_OPS_SHUFFLE;  break;
+    case MODE_COMPUTE_BYTE:  ops_per_cyc = PEAK_OPS_BYTE;     break;
+    case MODE_COMPUTE_SFX:   ops_per_cyc = PEAK_OPS_SFX;      break;
     case MODE_COMPUTE_DUAL:  ops_per_cyc = PEAK_OPS_DUAL;     break;
     default:                 ops_per_cyc = PEAK_OPS_SP_FMA;   break;
     }
@@ -170,6 +172,8 @@ void render_compute_stats(double elapsed)
         case COMPUTE_INT_MUL:    pipe = "Even (integer)";     break;
         case COMPUTE_RECIP:      pipe = "Even (estimate+NR)"; break;
         case COMPUTE_SHUFFLE:    pipe = "Odd  (permute)";     break;
+        case COMPUTE_BYTE:       pipe = "Even (byte unit)";  break;
+        case COMPUTE_SFX:        pipe = "Even (simple fixed)"; break;
         case COMPUTE_DUAL_ISSUE: pipe = "Even+Odd (max)";     break;
         default:                 pipe = "";                   break;
         }

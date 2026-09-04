@@ -43,6 +43,8 @@ static const char *kernel_short_name(int mode_id)
     case MODE_COMPUTE_INT:   return "spu_int";
     case MODE_COMPUTE_RECIP: return "spu_recip";
     case MODE_COMPUTE_SHUF:  return "spu_shuf";
+    case MODE_COMPUTE_BYTE:  return "spu_byte";
+    case MODE_COMPUTE_SFX:   return "spu_sfx";
     case MODE_COMPUTE_DUAL:  return "spu_dual";
     case MODE_MEMTEST:       return "spu_memtest";
     default:                 return "spu";

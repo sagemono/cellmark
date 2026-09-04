@@ -20,7 +20,9 @@
 #define MODE_COMPUTE_RECIP  4
 #define MODE_COMPUTE_SHUF   5
 #define MODE_COMPUTE_DUAL   6
-#define MODE_COUNT          7
+#define MODE_COMPUTE_BYTE   7
+#define MODE_COMPUTE_SFX    8
+#define MODE_COUNT          9
 
 /* compute benchmark IDs */
 #define COMPUTE_SP_FMA      0
@@ -29,7 +31,9 @@
 #define COMPUTE_RECIP       3
 #define COMPUTE_SHUFFLE     4
 #define COMPUTE_DUAL_ISSUE  5
-#define COMPUTE_COUNT       6
+#define COMPUTE_BYTE        6
+#define COMPUTE_SFX         7
+#define COMPUTE_COUNT       8
 
 /* memtest sub-tests */
 #define MEMTEST_SEQUENTIAL      0
@@ -150,6 +154,8 @@ typedef struct {
  * Recip:      1 even-pipe insn/cyc * 4 lanes = 4 ops/cyc
  * Shuffle:    1 odd-pipe insn/cyc * 4 word-lanes = 4 ops/cyc
  * Dual-issue: even FMA + odd shufb = 8 FLOPS + 4 OPS = 12 ops/cyc
+ * Byte:       1 even pipe byte insn/cyc * 16 byte lanes = 16 ops/cyc
+ * SimpleFixed:1 even pipe insn/cyc * 4 word lanes = 4 ops/cyc (2 cyc latency)
  */
 #define PEAK_OPS_SP_FMA     8
 #define PEAK_OPS_DP_FMA     (4.0f / 7.0f)  /* dfma stalls even pipe 6 extra cycles */
@@ -157,6 +163,8 @@ typedef struct {
 #define PEAK_OPS_RECIP      4
 #define PEAK_OPS_SHUFFLE    4
 #define PEAK_OPS_DUAL       12
+#define PEAK_OPS_BYTE       16      /* BO unit: absdb/avgb/sumb/cntb, all 16 bytes */
+#define PEAK_OPS_SFX        4       /* SFX unit: 2-cycle add/logical/select */
 
 /* autocycle sentinel */
 #define MEMTEST_AUTO_CYCLE  0xFF
@@ -263,6 +271,8 @@ static inline const char *mode_name(uint32_t m)
     case MODE_COMPUTE_RECIP: return "Recip/Rsqrt";
     case MODE_COMPUTE_SHUF:  return "Shuffle Storm";
     case MODE_COMPUTE_DUAL:  return "Dual-Issue Max";
+    case MODE_COMPUTE_BYTE:  return "Byte Unit (SAD/popcount)";
+    case MODE_COMPUTE_SFX:   return "Simple Fixed (2-cyc)";
     default:                 return "Unknown";
     }
 }
@@ -277,6 +287,8 @@ static inline uint32_t compute_index_to_mode(uint32_t idx)
     case COMPUTE_RECIP:      return MODE_COMPUTE_RECIP;
     case COMPUTE_SHUFFLE:    return MODE_COMPUTE_SHUF;
     case COMPUTE_DUAL_ISSUE: return MODE_COMPUTE_DUAL;
+    case COMPUTE_BYTE:       return MODE_COMPUTE_BYTE;
+    case COMPUTE_SFX:        return MODE_COMPUTE_SFX;
     default:                 return MODE_COMPUTE_SP;
     }
 }
@@ -290,6 +302,8 @@ static inline uint32_t mode_to_compute_index(uint32_t m)
     case MODE_COMPUTE_RECIP: return COMPUTE_RECIP;
     case MODE_COMPUTE_SHUF:  return COMPUTE_SHUFFLE;
     case MODE_COMPUTE_DUAL:  return COMPUTE_DUAL_ISSUE;
+    case MODE_COMPUTE_BYTE:  return COMPUTE_BYTE;
+    case MODE_COMPUTE_SFX:   return COMPUTE_SFX;
     default:                 return COMPUTE_SP_FMA;
     }
 }

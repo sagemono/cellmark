@@ -80,7 +80,7 @@ Windows are per step tuned, not uniform: the PPE bandwidth steps dwell 12 s so t
 
 | suite | steps | what it measures |
 |---|---|---|
-| `cell` | sp / dp / int / recip / shuf / dual | 6 SPE peak issue rates (gops), counter delta |
+| `cell` | sp / dp / int / recip / shuf / byte / sfx / dual | 6 SPE peak issue rates (gops), counter delta |
 | `workload` | pi / fft / nbody | DP scalar, radix-4 FFT, SP FMA+rsqrt kernels |
 | `mandelbrot` | mandelbrot | SPE render, autopilot dive (fps, ms, Miter/s) |
 | `kleinian` | kleinian | raymarcher, autopilot flight, default preset |
@@ -117,7 +117,7 @@ Full suite reference run as of 2026/08/06, for future comparison. Only values li
 
 | step | result |
 |---|---|
-| cell.sp / dp / int / recip / shuf / dual | 141.3 / 10.1 / 141.1 / 69.7 / 70.5 / 210.9 |
+| cell.sp / dp / int / recip / shuf / byte / sfx / dual | 141.3 / 10.1 / 141.1 / 69.7 / 70.6 / **282.0** / 70.4 / 210.9 (all 91-92% of their own peak) |
 | wl.pi | 320.9 digits/s (ema) |
 | wl.fft | 694-704 Mpts/s (ema; scatters a few % boot to boot) |
 | wl.nbody | 3978 Mpairs/s |

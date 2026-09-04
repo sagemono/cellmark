@@ -16,6 +16,8 @@ For the architectural analysis behind these numbers see [cell_tuning.md](cell_tu
 | Recip/Rsqrt   | Even (estimate+NR) | 76.8 GOPS      | Newton-Raphson refinement |
 | Shuffle Storm | Odd (`shufb`)      | 76.8 GOPS      | Odd pipeline |
 | Dual-Issue    | Even+Odd           | 230.4 GOPS     | Theoretical max |
+| Byte Unit     | Even (BO)          | 307.2 GOPS     | absdb/avgb/sumb/cntb, 16 byte lanes |
+| Simple Fixed  | Even (SFX)         | 76.8 GOPS      | 2-cycle add/logical, minimum chain depth |
 
 SP FMA stress verifies a deterministic accumulator chain at intervals; if a single bit drifts, the SPE reports an error and the run is flagged unstable (unlikely for this to happen). Other modes track throughput only.
 

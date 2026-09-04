@@ -1,0 +1,83 @@
+.text
+.global spu_stress_sfx_kernel
+.type   spu_stress_sfx_kernel, @function
+.balign 8
+
+spu_stress_sfx_kernel:
+        rotmi   $40, $3, -6
+
+        ilhu    $2, 0xDEAD
+        iohl    $2, 0xBEEF
+        ilhu    $3, 0xCAFE
+        iohl    $3, 0xBABE
+
+        il      $10, 0x0001
+        il      $11, 0x0003
+
+        .balign 128
+.Lsfx_loop:
+        ai      $40, $40, -1
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+
+.rept 49
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+.endr
+        nop
+        hbrr    .Lsfx_branch, .Lsfx_loop
+
+.rept 14
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+        a       $2, $2, $10
+        lnop
+        a       $3, $3, $11
+        lnop
+.endr
+
+.Lsfx_branch:
+        brnz    $40, .Lsfx_loop
+
+        or      $3, $2, $3
+        bi      $0
+        .size   spu_stress_sfx_kernel, .-spu_stress_sfx_kernel

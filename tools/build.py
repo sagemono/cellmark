@@ -70,6 +70,8 @@ SPU_BENCHES: dict[str, list[str]] = {
                 'benches/cell/spu/spu_int_kernel.spu',
                 'benches/cell/spu/spu_recip_kernel.spu',
                 'benches/cell/spu/spu_shuf_kernel.spu',
+                'benches/cell/spu/spu_byte_kernel.spu',
+                'benches/cell/spu/spu_sfx_kernel.spu',
                 'engine/spu_shared/spu_dual_kernel.spu'],
     'dma':     ['benches/dma/spu_dma_main.c',
                 'engine/spu_shared/spu_dma_kernel.c'],

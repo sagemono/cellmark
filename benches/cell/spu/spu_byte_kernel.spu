@@ -1,0 +1,110 @@
+.text
+.global spu_stress_byte_kernel
+.type   spu_stress_byte_kernel, @function
+.balign 8
+
+spu_stress_byte_kernel:
+        rotmi   $40, $3, -6
+        ilhu    $2, 0xDEAD
+        iohl    $2, 0xBEEF
+        ilhu    $3, 0xCAFE
+        iohl    $3, 0xBABE
+        ilhu    $4, 0x1234
+        iohl    $4, 0x5678
+        ilhu    $5, 0xFEED
+        iohl    $5, 0xFACE
+        ilhu    $6, 0xBADB
+        iohl    $6, 0xAD01
+
+        ilhu    $10, 0xAAAA
+        iohl    $10, 0x5555
+        ilhu    $11, 0x5555
+        iohl    $11, 0xAAAA
+        ilhu    $12, 0xFF00
+        iohl    $12, 0x00FF
+        ilhu    $13, 0x0F0F
+        iohl    $13, 0xF0F0
+
+        .balign 128
+.Lbyte_loop:
+        ai      $40, $40, -1
+        lnop
+        absdb   $2, $2, $3
+        lnop
+        absdb   $3, $3, $4
+        lnop
+        absdb   $4, $4, $5
+        lnop
+        absdb   $5, $5, $6
+        lnop
+        absdb   $6, $6, $2
+        lnop
+        avgb    $10, $10, $11
+        lnop
+        avgb    $11, $11, $12
+        lnop
+        sumb    $12, $12, $13
+        lnop
+        cntb    $13, $13
+        lnop
+
+.rept 49
+        absdb   $2, $2, $3
+        lnop
+        absdb   $3, $3, $4
+        lnop
+        absdb   $4, $4, $5
+        lnop
+        absdb   $5, $5, $6
+        lnop
+        absdb   $6, $6, $2
+        lnop
+
+        avgb    $10, $10, $11
+        lnop
+        avgb    $11, $11, $12
+        lnop
+
+        sumb    $12, $12, $13
+        lnop
+        cntb    $13, $13
+        lnop
+.endr
+        nop
+        hbrr    .Lbyte_branch, .Lbyte_loop
+
+.rept 14
+        absdb   $2, $2, $3
+        lnop
+        absdb   $3, $3, $4
+        lnop
+        absdb   $4, $4, $5
+        lnop
+        absdb   $5, $5, $6
+        lnop
+        absdb   $6, $6, $2
+        lnop
+        avgb    $10, $10, $11
+        lnop
+        avgb    $11, $11, $12
+        lnop
+        sumb    $12, $12, $13
+        lnop
+        cntb    $13, $13
+        lnop
+.endr
+
+.Lbyte_branch:
+        brnz    $40, .Lbyte_loop
+
+        or      $2, $2, $3
+        or      $4, $4, $5
+        or      $2, $2, $4
+        or      $2, $2, $6
+        or      $10, $10, $11
+        or      $12, $12, $13
+        or      $10, $10, $12
+        or      $3, $2, $10
+
+        bi      $0
+        .size   spu_stress_byte_kernel, .-spu_stress_byte_kernel

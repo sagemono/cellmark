@@ -50,6 +50,8 @@ static const ab_step_t g_steps[] = {
     { "cell", "cell.int",      "cell_compute", COMPUTE_INT_MUL,    2.0f, 6.0f },
     { "cell", "cell.recip",    "cell_compute", COMPUTE_RECIP,      2.0f, 6.0f },
     { "cell", "cell.shuf",     "cell_compute", COMPUTE_SHUFFLE,    2.0f, 6.0f },
+    { "cell", "cell.byte",     "cell_compute", COMPUTE_BYTE,       2.0f, 6.0f },
+    { "cell", "cell.sfx",      "cell_compute", COMPUTE_SFX,        2.0f, 6.0f },
     { "cell", "cell.dual",     "cell_compute", COMPUTE_DUAL_ISSUE, 2.0f, 6.0f },
     { "workload", "wl.pi",     "workload", WORKLOAD_PI,    1.6f, 6.4f },
     { "workload", "wl.fft",    "workload", WORKLOAD_FFT,   1.0f, 5.0f },

@@ -91,12 +91,16 @@ extern uint32_t spu_stress_dp_fma_kernel(uint32_t iterations);
 extern uint32_t spu_stress_int_kernel(uint32_t iterations);
 extern uint32_t spu_stress_recip_kernel(uint32_t iterations);
 extern uint32_t spu_stress_shuf_kernel(uint32_t iterations);
+extern uint32_t spu_stress_byte_kernel(uint32_t iterations);
+extern uint32_t spu_stress_sfx_kernel(uint32_t iterations);
 extern uint32_t spu_stress_dual_kernel(uint32_t iterations);
 
 #define ASM_FLOPS_PER_ITER      48  /* SP FMA: iterations * 48 */
 #define ASM_DP_FLOPS_PER_ITER   52  /* DP FMA: iterations * 52 */
 #define ASM_INT_OPS_PER_ITER    56  /* Int MUL: iterations * 56 */
 #define ASM_RECIP_OPS_PER_ITER  264 /* Recip: 6ch*(4+7)insns*4lanes, 8x unroll = iterations * 264 */
+#define ASM_SFX_OPS_PER_ITER    32  /* SimpleFixed: 8insns*4 word lanes, 64x unroll = iterations * 32 */
+#define ASM_BYTE_OPS_PER_ITER   144 /* Byte: 9insns*16 byte lanes, 64x unroll = iterations * 144 */
 #define ASM_SHUF_OPS_PER_ITER   36  /* Shuffle: 9insns*4lanes, 64x unroll = iterations * 36 */
 #define ASM_DUAL_OPS_PER_ITER   72  /* Dual: iterations * 72 */
 
@@ -133,6 +137,20 @@ static uint64_t stress_compute_shuf(uint32_t iterations)
     iterations = (iterations + 63) & ~63u;
     (void)spu_stress_shuf_kernel(iterations);
     return (uint64_t)iterations * ASM_SHUF_OPS_PER_ITER;
+}
+
+static uint64_t stress_compute_byte(uint32_t iterations)
+{
+    iterations = (iterations + 63) & ~63u;
+    (void)spu_stress_byte_kernel(iterations);
+    return (uint64_t)iterations * ASM_BYTE_OPS_PER_ITER;
+}
+
+static uint64_t stress_compute_sfx(uint32_t iterations)
+{
+    iterations = (iterations + 63) & ~63u;
+    (void)spu_stress_sfx_kernel(iterations);
+    return (uint64_t)iterations * ASM_SFX_OPS_PER_ITER;
 }
 
 static uint64_t stress_compute_dual(uint32_t iterations)
@@ -212,6 +230,8 @@ int main(uint64_t ea_params, uint64_t arg2, uint64_t arg3, uint64_t arg4)
         case MODE_COMPUTE_INT:   ops = stress_compute_int(batch_iters);   break;
         case MODE_COMPUTE_RECIP: ops = stress_compute_recip(batch_iters); break;
         case MODE_COMPUTE_SHUF:  ops = stress_compute_shuf(batch_iters);  break;
+        case MODE_COMPUTE_BYTE:  ops = stress_compute_byte(batch_iters);  break;
+        case MODE_COMPUTE_SFX:   ops = stress_compute_sfx(batch_iters);   break;
         case MODE_COMPUTE_DUAL:  ops = stress_compute_dual(batch_iters);  break;
         default:                 ops = stress_compute_sp(batch_iters);     break;
         }
