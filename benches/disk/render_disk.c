@@ -61,7 +61,7 @@ void render_disk_stats(double elapsed)
     char buf[256];
     int i;
     static const char *bench_names[DISK_BENCH_COUNT] = {
-        "Seq  Read 64KB", "Seq Write 64KB",
+        "Seq Read 64KB", "Seq Write 64KB",
         "Rnd4K Read    ", "Rnd4K Write   "
     };
     static const char *status_str[] = {

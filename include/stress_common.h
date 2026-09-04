@@ -271,8 +271,8 @@ static inline const char *mode_name(uint32_t m)
     case MODE_COMPUTE_RECIP: return "Recip/Rsqrt";
     case MODE_COMPUTE_SHUF:  return "Shuffle Storm";
     case MODE_COMPUTE_DUAL:  return "Dual-Issue Max";
-    case MODE_COMPUTE_BYTE:  return "Byte Unit (SAD/popcount)";
-    case MODE_COMPUTE_SFX:   return "Simple Fixed (2-cyc)";
+    case MODE_COMPUTE_BYTE:  return "Byte Unit";
+    case MODE_COMPUTE_SFX:   return "Simple Fixed";
     default:                 return "Unknown";
     }
 }
